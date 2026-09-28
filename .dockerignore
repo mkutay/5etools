@@ -12,6 +12,7 @@
 !*.xml
 
 !audio
+!bestiary
 !css
 !data
 !fonts
@@ -19,8 +20,10 @@
 !icon
 !image
 !img
+!items
 !js
 !lib
 !pdf
 !prerelease
 !search
+!spells

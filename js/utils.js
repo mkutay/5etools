@@ -9660,63 +9660,6 @@ if (!globalThis.IS_VTT && typeof window !== "undefined") {
 	});
 
 	// region Cancer
-	const isDbgCancer = false;
-
-	if (location.hostname.endsWith(VeCt.LOC_HOSTNAME_CANCER)) {
-		const ivsCancer = [];
-		let anyFound = false;
-
-		window.addEventListener("load", () => {
-			let isPadded = false;
-			[
-				"div-gpt-ad-5etools35927", // main banner
-				"div-gpt-ad-5etools35930", // side banner
-				"div-gpt-ad-5etools35928", // sidebar top
-				"div-gpt-ad-5etools35929", // sidebar bottom
-				"div-gpt-ad-5etools36159", // bottom floater
-				"div-gpt-ad-5etools36834", // mobile middle
-			].forEach(id => {
-				const iv = setInterval(() => {
-					const wrp = veEs(`#${id}`);
-					if (!wrp) return;
-					if (!wrp.vee.children().length) return;
-					if (wrp.vee.children()[0].tagName === "SCRIPT") return;
-					const tgt = wrp.vee.closest(".cancer__anchor")?.vee.find(".cancer__disp-cancer");
-					if (tgt) {
-						anyFound = true;
-						tgt.vee.css({display: "flex"}).vee.txt("Advertisements");
-						clearInterval(iv);
-					}
-				}, 250);
-
-				ivsCancer.push(iv);
-			});
-
-			const ivPad = setInterval(() => {
-				if (!anyFound) return;
-				if (isPadded) return;
-				isPadded = true;
-				// Pad the bottom of the page so the adhesive unit doesn't overlap the content
-				veEm(`.view-col-group--cancer`).forEach(ele => ele.vee.appends(`<div class="ve-w-100 ve-no-shrink" style="height: 110px;"></div>`));
-			}, 300);
-			ivsCancer.push(ivPad);
-		});
-
-		// Hack to lock the ad space at a fixed size--prevents the screen from shifting around once loaded
-		setTimeout(() => {
-			const wrps = veEm(`.cancer__wrp-leaderboard-inner`);
-			if (anyFound) wrps.forEach(ele => ele.vee.css({height: 90}));
-			ivsCancer.forEach(iv => clearInterval(iv));
-		}, 6500);
-	} else {
-		if (!isDbgCancer) window.addEventListener("load", () => veEm(`.cancer__anchor`).forEach(ele => ele.remove()));
-	}
-
-	if (isDbgCancer) {
-		window.addEventListener("load", () => {
-			veEm(`.cancer__sidebar-inner--top`).forEach(ele => ele.vee.appends(`<div style="width: 300px; height: 600px; background: #f0f;"></div>`));
-			veEm(`.cancer__sidebar-inner--bottom`).forEach(ele => ele.vee.appends(`<div style="width: 300px; height: 600px; background: #f0f;"></div>`));
-		});
-	}
+	window.addEventListener("load", () => veEm(`.cancer__anchor`).forEach(ele => ele.remove()));
 	// endregion
 }
