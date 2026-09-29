@@ -9204,6 +9204,46 @@ globalThis.ExcludeUtil = class {
 	static _cache_excludesLookup = null;
 	static _lock = null;
 
+	static _ALLOWED_SOURCES = new Set([
+		"PHB",
+		"MM",
+		"DMG",
+		"VGM",
+		"XGE",
+		"MTF",
+		"AI",
+		"OOW",
+		"TCE",
+		"MPMM",
+		"BMT",
+		"DMTCRG",
+		"SCAG",
+		"TD",
+		"WDH",
+		"WDMM",
+		"BGDIA",
+		"VNOTEE",
+		"VEOR",
+	]);
+
+	static _getAutoExcludes () {
+		const out = [];
+		if (typeof Parser !== "undefined" && Parser.SOURCE_JSON_TO_FULL) {
+			for (const source of Object.keys(Parser.SOURCE_JSON_TO_FULL)) {
+				if (!this._ALLOWED_SOURCES.has(source.toUpperCase())) {
+					out.push({
+						displayName: "*",
+						hash: "*",
+						category: "*",
+						source: source,
+						isAuto: true,
+					});
+				}
+			}
+		}
+		return out;
+	}
+
 	static async pInitialise ({lockToken = null} = {}) {
 		if (ExcludeUtil.isInitialised) return;
 		try {
@@ -9219,9 +9259,18 @@ globalThis.ExcludeUtil = class {
 
 		ExcludeUtil.pSave = MiscUtil.throttle(ExcludeUtil._pSave, 50);
 		try {
-			ExcludeUtil._excludes = ExcludeUtil._getValidExcludes(
+			const userExcludes = ExcludeUtil._getValidExcludes(
 				await StorageUtil.pGet(VeCt.STORAGE_EXCLUDES) || [],
 			);
+			const autoExcludes = ExcludeUtil._getAutoExcludes();
+			const existingKeys = new Set(userExcludes.map(it => `${it.hash}__${it.category}__${it.source}`.toLowerCase()));
+			for (const auto of autoExcludes) {
+				const key = `${auto.hash}__${auto.category}__${auto.source}`.toLowerCase();
+				if (!existingKeys.has(key)) {
+					userExcludes.push(auto);
+				}
+			}
+			ExcludeUtil._excludes = userExcludes;
 			this._doBuildCache();
 		} catch (e) {
 			JqueryUtil.doToast({
@@ -9233,7 +9282,7 @@ globalThis.ExcludeUtil = class {
 			} catch (e) {
 				setTimeout(() => { throw e; });
 			}
-			ExcludeUtil._excludes = null;
+			ExcludeUtil._excludes = ExcludeUtil._getAutoExcludes();
 			window.location.hash = "";
 			setTimeout(() => { throw e; });
 		}
@@ -9257,6 +9306,14 @@ globalThis.ExcludeUtil = class {
 	}
 
 	static async pSetList (toSet) {
+		const autoExcludes = ExcludeUtil._getAutoExcludes();
+		const existingKeys = new Set((toSet || []).map(it => `${it.hash}__${it.category}__${it.source}`.toLowerCase()));
+		for (const auto of autoExcludes) {
+			const key = `${auto.hash}__${auto.category}__${auto.source}`.toLowerCase();
+			if (!existingKeys.has(key)) {
+				toSet.push(auto);
+			}
+		}
 		ExcludeUtil._excludes = toSet;
 		ExcludeUtil._cache_excludesLookup = null;
 		await ExcludeUtil.pSave();
@@ -9334,17 +9391,27 @@ globalThis.ExcludeUtil = class {
 	 * @param [opts.isNoCount]
 	 */
 	static isExcluded (hash, category, source, opts) {
-		if (!ExcludeUtil._excludes || !ExcludeUtil._excludes.length) return false;
+		if (typeof window === "undefined") return false;
 		if (!source) throw new Error(`Entity had no source!`);
 		opts = opts || {};
+
+		const src = (source.source || source || "").toString();
+		const srcUpper = src.toUpperCase();
+
+		if (this._ALLOWED_SOURCES && src !== "*" && typeof SourceUtil !== "undefined" && SourceUtil.isSiteSource(src) && !this._ALLOWED_SOURCES.has(srcUpper)) {
+			if (!opts.isNoCount) ++ExcludeUtil._excludeCount;
+			return true;
+		}
+
+		if (!ExcludeUtil._excludes || !ExcludeUtil._excludes.length) return false;
 
 		this._doBuildCache();
 
 		hash = (hash || "").toLowerCase();
 		category = (category || "").toLowerCase();
-		source = (source.source || source || "").toLowerCase();
+		const srcLower = src.toLowerCase();
 
-		const isExcluded = ExcludeUtil._isExcluded(hash, category, source);
+		const isExcluded = ExcludeUtil._isExcluded(hash, category, srcLower);
 		if (!isExcluded) return isExcluded;
 
 		if (!opts.isNoCount) ++ExcludeUtil._excludeCount;
@@ -9363,7 +9430,7 @@ globalThis.ExcludeUtil = class {
 	static getAllContentBlocklistedHtml () { return `<div class="initial-message initial-message--med">(All content <a href="blocklist.html">blocklisted</a>)</div>`; }
 
 	static async _pSave () {
-		return StorageUtil.pSet(VeCt.STORAGE_EXCLUDES, ExcludeUtil._excludes);
+		return StorageUtil.pSet(VeCt.STORAGE_EXCLUDES, (ExcludeUtil._excludes || []).filter(it => !it.isAuto));
 	}
 
 	// The throttled version, available post-initialisation
