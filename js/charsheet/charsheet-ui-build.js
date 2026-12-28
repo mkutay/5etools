@@ -45,6 +45,7 @@ export class CharSheetUiBuild {
 
 	constructor ({parent}) {
 		this._parent = parent;
+		this._btnPickClass = null;
 	}
 
 	get _state () { return this._parent._state; }
@@ -54,234 +55,185 @@ export class CharSheetUiBuild {
 	_addHookDerived (prop, hk) { this._parent._addHook("derived", prop, hk); }
 
 	render (wrp) {
+		const iptName = ComponentUiUtil.getIptStr(this._parent, "name", {html: `<input class="ve-form-control ve-input-xs" placeholder="Character name">`});
+		const btnSheet = veT`<button class="ve-btn ve-btn-sm ve-btn-primary">View Sheet <span aria-hidden="true" class="glyphicon glyphicon-arrow-right"></span></button>`
+			.vee.onn("click", () => this._parent.setActiveTab("character"));
+
 		veT`<div class="ve-charsheet__build">
-			<div class="ve-charsheet__build-intro">
-				Work through the steps below; everything else on the sheet (modifiers, saving throws, skills, hit points, armor class, attacks, spell slots, ...) is worked out automatically.
-				Choices which still need to be made are <span class="ve-charsheet__slot--pending ve-charsheet__build-intro-pending">highlighted</span>.
-				When you are done, open the <b>Character</b> tab.
-			</div>
-			<div class="ve-charsheet__build-grid">
-				${this._render_sources()}
+			<section>
+				<div class="ve-charsheet__build-head">
+					<h3>Basics</h3>
+					${this._render_sources()}
+				</div>
+				<label class="ve-charsheet__build-row"><span>Name</span>${iptName}</label>
 				${this._render_race()}
 				${this._render_classes()}
 				${this._render_background()}
-				${this._render_abilities()}
 				${this._render_feats()}
+			</section>
+			<section>
+				${this._render_abilities()}
 				${this._render_adjustments()}
-			</div>
+				${this._render_summary()}
+				<div class="ve-flex-h-right ve-mt-3">${btnSheet}</div>
+			</section>
 		</div>`.vee.appendTo(wrp);
 	}
 
-	/* -------------------------------------------- */
-
-	_getSection ({num, title, help, body, group = null}) {
-		const dispPending = veT`<span class="ve-charsheet__badge ve-hidden"></span>`;
-		if (group) {
-			const hk = () => {
-				const pending = new Set(this._derived.pendingChoices || []);
-				const cnt = (this._derived.choiceSlots || [])
-					.filter(slot => this.constructor.getSlotGroup(slot) === group && pending.has(slot.key))
-					.length;
-				dispPending.vee.txt(`${cnt} to choose`).vee.toggle(!!cnt);
-			};
-			this._addHookDerived("pendingChoices", hk);
-			hk();
+	getFocusTarget (wrp, focus) {
+		if (focus === "class" || (focus === "pending" && !this._state.classes.length)) {
+			return wrp.querySelector(".ve-charsheet__ipt-level") || this._btnPickClass;
 		}
-
-		return veT`<section class="ve-charsheet__build-section">
-			<div class="ve-charsheet__build-head ve-split-v-center">
-				<h4 class="ve-charsheet__build-title">${num}. ${title}</h4>
-				${dispPending}
-			</div>
-			${help ? `<div class="ve-charsheet__build-help">${help}</div>` : null}
-			${body}
-		</section>`;
+		if (focus === "pending") return wrp.querySelector(".ve-charsheet__slot--pending :is(select:has(option[value='']:checked), button:not(.ve-charsheet__remove))");
+		return wrp.querySelector(`[data-ability="${focus}"] :is(input, select, button:enabled)`);
 	}
 
-	_getBtnPick ({isChosen, textChoose, textChange, fnClick}) {
-		return veT`<button class="ve-btn ve-btn-xs ${isChosen ? "ve-btn-default" : "ve-btn-primary"}">
-			<span class="glyphicon ${isChosen ? "glyphicon-pencil" : "glyphicon-plus"}"></span> ${isChosen ? textChange : textChoose}
+	_getSection ({title, body, group}) {
+		return veT`<div class="ve-charsheet__build-section">
+			<div class="ve-charsheet__build-row">
+				<span>${title}</span>
+				${body}
+			</div>
+			${this._renderSlotList({group, isGroupByClass: group === this.constructor._GROUP_CLASSES})}
+		</div>`;
+	}
+
+	_getBtnPick ({label, isChosen = false, isCompact = false, fnClick}) {
+		const verb = isChosen ? "Change" : "Choose";
+		const title = `${verb} ${label}`.qq();
+		return veT`<button class="ve-btn ve-btn-xs ve-btn-default" aria-label="${title}">
+			<span aria-hidden="true" class="glyphicon ${isChosen ? "glyphicon-pencil" : "glyphicon-search"}"></span> ${isChosen || isCompact ? verb : title}
 		</button>`
 			.vee.onn("click", () => fnClick());
 	}
 
+	_getEntityPicker ({entity, tag, label, fnClick}) {
+		const btn = this._getBtnPick({label, isChosen: !!entity, isCompact: true, fnClick});
+		return veT`<div class="ve-charsheet__controls">
+			${entity ? `<span>${CharSheetUiUtil.getEntityLinkHtml({tag, name: entity.name, source: entity.source})} ${CharSheetUiUtil.getSourceDisplay(entity.source)}</span>` : null}
+			${btn}
+		</div>`;
+	}
+
 	/* -------------------------------------------- */
 
-	// region Sources
-
 	_render_sources () {
-		const dispSources = veT`<div class="ve-flex ve-flex-wrap"></div>`;
+		const dispSources = veT`<span></span>`;
+		const btnChoose = veT`<button class="ve-btn ve-btn-xs ve-btn-default" aria-label="Choose sources"><span aria-hidden="true" class="glyphicon glyphicon-book"></span> Sources · ${dispSources}</button>`
+			.vee.onn("click", () => this._parent.pChooseSources());
 		const hk = () => {
-			dispSources.vee.html(
-				[...(this._state.sources || [])]
-					.sort((a, b) => SortUtil.ascSortLower(Parser.sourceJsonToFull(a), Parser.sourceJsonToFull(b)))
-					.map(src => `<span class="ve-charsheet__pill" title="${Parser.sourceJsonToAbv(src).qq()}">${Parser.sourceJsonToFull(src).qq()}</span>`)
-					.join(""),
-			);
+			const sources = this._state.sources || [];
+			dispSources.vee.txt(sources.length === 1 ? Parser.sourceJsonToAbv(sources[0]) : sources.length);
+			btnChoose.vee.attr("title", sources.map(src => Parser.sourceJsonToFull(src)).join("\n"));
 		};
 		this._parent._addHookBase("sources", hk);
 		hk();
-
-		const btnChoose = veT`<button class="ve-btn ve-btn-xs ve-btn-default"><span class="glyphicon glyphicon-book"></span> Choose Sources</button>`
-			.vee.onn("click", () => this._parent.pChooseSources());
-
-		return this._getSection({
-			num: 1,
-			title: "Sources",
-			help: "The books your options are picked from. The Player's Handbook is enabled by default; add other books (including any homebrew you have loaded) at any time.",
-			body: veT`<div class="ve-flex-col">${dispSources}<div class="ve-mt-2">${btnChoose}</div></div>`,
-		});
+		return btnChoose;
 	}
 
-	// endregion
-
-	/* -------------------------------------------- */
-
-	// region Race
-
 	_render_race () {
-		const wrpEntity = veT`<div class="ve-flex-col"></div>`;
-
+		const wrpEntity = veT`<div></div>`;
 		const cbTashas = ComponentUiUtil.getCbBool(this._parent, "isTashasOrigin");
+		const lblTashas = veT`<label class="ve-flex-v-center ve-mt-1 ve-small" title="Customize your origin (Tasha's Cauldron of Everything, p. 7)">
+			${cbTashas}<span class="ve-ml-1">Reassign racial ability bonuses</span>
+		</label>`;
 
 		const hk = () => {
 			const race = this._state.race ? this._data.getRace(this._state.race) : null;
+			const picker = this._getEntityPicker({entity: race, tag: "race", label: "Race", fnClick: () => this._parent.pPickRace()});
+			wrpEntity.vee.empty().vee.appends(picker);
+			lblTashas.vee.toggle(!!race);
+			if (!race || this._state.isTashasOrigin || !race.ability?.length) return;
 
-			const btnPick = this._getBtnPick({isChosen: !!race, textChoose: "Choose Race", textChange: "Change Race", fnClick: () => this._parent.pPickRace()});
-
-			let selAbilitySet = null;
-			if (race?.ability?.length > 1 && !this._state.isTashasOrigin) {
-				selAbilitySet = veE({tag: "select", clazz: "ve-form-control ve-input-xs ve-charsheet__sel-inline"});
+			if (race.ability.length > 1) {
+				const selAbilitySet = veE({tag: "select", clazz: "ve-form-control ve-input-xs ve-mt-1", title: "Racial ability bonuses"});
 				selAbilitySet.innerHTML = race.ability.map((set, i) => `<option value="${i}">${Renderer.getAbilityData([set]).asText.qq()}</option>`).join("");
 				selAbilitySet.value = `${this._state.raceAbilitySetIx || 0}`;
 				selAbilitySet.addEventListener("change", () => this._parent.setRaceAbilitySetIx(Number(selAbilitySet.value)));
+				wrpEntity.vee.appends(selAbilitySet);
+			} else {
+				const fixed = Parser.ABIL_ABVS.filter(ab => race.ability[0]?.[ab])
+					.map(ab => `${Parser.attAbvToFull(ab)} ${UiUtil.intToBonus(race.ability[0][ab])}`);
+				if (fixed.length) wrpEntity.vee.appends(veT`<div class="ve-small ve-mt-1">${fixed.join(", ")}</div>`);
 			}
-
-			wrpEntity.vee.empty().vee.appends(veT`<div class="ve-flex-col">
-				<div class="ve-flex-v-center ve-flex-wrap">
-					${btnPick}
-					<span class="ve-ml-2 ve-charsheet__build-entity">${race ? `${CharSheetUiUtil.getEntityLinkHtml({tag: "race", name: race.name, source: race.source})} ${CharSheetUiUtil.getSourceDisplay(race.source)}` : `<span class="ve-muted">No race chosen</span>`}</span>
-				</div>
-				${race && !this._state.isTashasOrigin ? `<div class="ve-small ve-mt-1">Ability scores: ${Renderer.getAbilityData(race.ability).asText.qq() || "\u2014"}</div>` : null}
-				${selAbilitySet ? veT`<label class="ve-flex-v-center ve-mt-1"><span class="ve-mr-2 ve-small">Ability score option:</span>${selAbilitySet}</label>` : null}
-			</div>`);
 		};
-		this._parent._addHookBase("race", hk);
-		this._parent._addHookBase("raceAbilitySetIx", hk);
-		this._parent._addHookBase("isTashasOrigin", hk);
+		["race", "raceAbilitySetIx", "isTashasOrigin"].forEach(prop => this._parent._addHookBase(prop, hk));
 		hk();
 
 		return this._getSection({
-			num: 2,
 			title: "Race",
 			group: this.constructor._GROUP_RACE,
-			body: veT`<div class="ve-flex-col">
-				${wrpEntity}
-				<label class="ve-flex-v-center ve-mt-1 ve-small" title="Tasha's Cauldron of Everything, p. 7: assign your race's ability score increases to any ability scores you like.">
-					${cbTashas}<span class="ve-ml-1">Customize your origin (move racial ability score increases)</span>
-				</label>
-				${this._renderSlotList({group: this.constructor._GROUP_RACE})}
-			</div>`,
+			body: veT`<div>${wrpEntity}${lblTashas}</div>`,
 		});
 	}
 
-	// endregion
-
-	/* -------------------------------------------- */
-
-	// region Background
-
 	_render_background () {
-		const wrpEntity = veT`<div class="ve-flex-v-center ve-flex-wrap"></div>`;
-
+		const wrpEntity = veT`<div></div>`;
 		const hk = () => {
 			const bg = this._state.background ? this._data.getBackground(this._state.background) : null;
-			const btnPick = this._getBtnPick({isChosen: !!bg, textChoose: "Choose Background", textChange: "Change Background", fnClick: () => this._parent.pPickBackground()});
-			wrpEntity.vee.empty().vee.appends(veT`<div class="ve-flex-v-center ve-flex-wrap">
-				${btnPick}
-				<span class="ve-ml-2 ve-charsheet__build-entity">${bg ? `${CharSheetUiUtil.getEntityLinkHtml({tag: "background", name: bg.name, source: bg.source})} ${CharSheetUiUtil.getSourceDisplay(bg.source)}` : `<span class="ve-muted">No background chosen</span>`}</span>
-			</div>`);
+			wrpEntity.vee.empty().vee.appends(this._getEntityPicker({entity: bg, tag: "background", label: "Background", fnClick: () => this._parent.pPickBackground()}));
 		};
 		this._parent._addHookBase("background", hk);
 		hk();
 
-		return this._getSection({
-			num: 4,
-			title: "Background",
-			group: this.constructor._GROUP_BACKGROUND,
-			body: veT`<div class="ve-flex-col">
-				${wrpEntity}
-				${this._renderSlotList({group: this.constructor._GROUP_BACKGROUND})}
-			</div>`,
-		});
+		return this._getSection({title: "Background", group: this.constructor._GROUP_BACKGROUND, body: wrpEntity});
 	}
-
-	// endregion
 
 	/* -------------------------------------------- */
 
 	// region Classes
 
 	_render_classes () {
-		const wrpRows = veT`<div class="ve-flex-col"></div>`;
-		const wrpBtnAdd = veT`<div class="ve-mt-1"></div>`;
-		const dispSummary = veT`<div class="ve-small ve-mt-1"></div>`;
-		const dispWarnings = veT`<div class="ve-charsheet__warning ve-hidden"></div>`;
+		const wrpRows = veT`<div></div>`;
+		const dispWarnings = veT`<div class="ve-charsheet__warning"></div>`;
 
 		const selHpMethod = ComponentUiUtil.getSelEnum(
 			this._parent,
 			"hpMethod",
 			{
 				values: [CharSheetConsts.HP_METHOD_AVERAGE, CharSheetConsts.HP_METHOD_ROLLED],
-				fnDisplay: it => it === CharSheetConsts.HP_METHOD_AVERAGE ? "Take the average (fixed) hit points" : "Roll hit points each level",
+				fnDisplay: it => it === CharSheetConsts.HP_METHOD_AVERAGE ? "Fixed (average)" : "Roll per level",
 				html: `<select class="ve-form-control ve-input-xs ve-charsheet__sel-inline"></select>`,
 			},
 		);
+		this._btnPickClass = this._getBtnPick({label: "Class", isCompact: true, fnClick: () => this._parent.pAddClass()});
+		const btnAdd = veT`<button class="ve-btn ve-btn-xs ve-btn-default" title="Add another class"><span aria-hidden="true" class="glyphicon glyphicon-plus"></span> Multiclass</button>`
+			.vee.onn("click", () => this._parent.pAddClass());
+		const controls = veT`<div class="ve-charsheet__controls">
+			<label class="ve-flex-v-center ve-small"><span class="ve-mr-1">Hit points</span>${selHpMethod}</label>
+			${btnAdd}
+		</div>`;
 
 		const hkRows = () => {
 			wrpRows.vee.empty();
-			(this._state.classes || []).forEach((clsState, ix) => wrpRows.vee.appends(this._render_classRow({clsState, ix})));
-
-			const isAny = !!this._state.classes?.length;
-			wrpBtnAdd.vee.empty().vee.appends(
-				this._getBtnPick({isChosen: false, textChoose: isAny ? "Add Another Class (Multiclass)" : "Choose Class", textChange: "", fnClick: () => this._parent.pAddClass()})
-					.vee.toggleClass("ve-btn-primary", !isAny)
-					.vee.toggleClass("ve-btn-default", isAny),
-			);
+			this._state.classes.forEach((clsState, ix) => wrpRows.vee.appends(this._render_classRow({clsState, ix})));
+			const isAny = !!this._state.classes.length;
+			this._btnPickClass.vee.toggle(!isAny);
+			btnAdd.disabled = this._derived.totalLevel >= CharSheetConsts.LEVEL_MAX;
+			controls.vee.toggle(isAny);
 		};
 		this._parent._addHookBase("classes", hkRows);
 		this._parent._addHookBase("hpMethod", hkRows);
+		this._addHookDerived("choiceSlots", hkRows);
+		this._addHookDerived("totalLevel", hkRows);
 		hkRows();
 
-		const hkSummary = () => {
-			const d = this._derived;
-			dispSummary.vee.html(this._state.classes?.length
-				? `Character level <b>${d.totalLevel}</b> &middot; Proficiency bonus <b>${UiUtil.intToBonus(d.pb)}</b> &middot; Hit points <b class="ve-help-subtle" title="${CharSheetUiUtil.getTitle(d.hp.breakdown).qq()}">${d.hp.max}</b>`
-				: `<span class="ve-muted">No class chosen</span>`);
-
+		const hkWarnings = () => {
 			const warnings = this._parent.getMulticlassWarnings();
-			dispWarnings
-				.vee.html(warnings.length ? `<span class="glyphicon glyphicon-warning-sign"></span> Multiclassing prerequisites not met: ${warnings.map(it => it.qq()).join("; ")}.` : "")
-				.vee.toggle(!!warnings.length);
+			dispWarnings.vee.txt(warnings.join(". ")).vee.toggle(!!warnings.length);
 		};
-		this._addHookDerived("totalLevel", hkSummary);
-		this._addHookDerived("hp", hkSummary);
-		this._addHookDerived("abilities", hkSummary);
-		this._parent._addHookBase("classes", hkSummary);
-		hkSummary();
+		this._addHookDerived("abilities", hkWarnings);
+		this._parent._addHookBase("classes", hkWarnings);
+		hkWarnings();
 
 		return this._getSection({
-			num: 3,
 			title: "Class",
 			group: this.constructor._GROUP_CLASSES,
-			help: "Choose your class and level. To multiclass, add another class; your first class is the one you started with.",
-			body: veT`<div class="ve-flex-col">
+			body: veT`<div>
+				${this._btnPickClass}
 				${wrpRows}
-				${wrpBtnAdd}
-				${dispSummary}
+				${controls}
 				${dispWarnings}
-				<label class="ve-flex-v-center ve-mt-1"><span class="ve-mr-2 ve-small">Hit points:</span>${selHpMethod}</label>
-				${this._renderSlotList({group: this.constructor._GROUP_CLASSES, isGroupByClass: true})}
 			</div>`,
 		});
 	}
@@ -290,11 +242,11 @@ export class CharSheetUiBuild {
 		const cls = this._data.getClass(clsState);
 		const subclass = cls && clsState.subclass ? this._data.getSubclass(cls, clsState.subclass) : null;
 
-		const btnDown = veT`<button class="ve-btn ve-btn-xs ve-btn-default" title="Level down">\u2212</button>`
+		const btnDown = veT`<button class="ve-btn ve-btn-xs ve-btn-default" title="Level down" ${clsState.level <= 1 ? "disabled" : ""}>\u2212</button>`
 			.vee.onn("click", () => this._parent.setClassLevel(clsState.id, clsState.level - 1));
-		const btnUp = veT`<button class="ve-btn ve-btn-xs ve-btn-default" title="Level up">+</button>`
+		const btnUp = veT`<button class="ve-btn ve-btn-xs ve-btn-default" title="Level up" ${this._derived.totalLevel >= CharSheetConsts.LEVEL_MAX ? "disabled" : ""}>+</button>`
 			.vee.onn("click", () => this._parent.setClassLevel(clsState.id, clsState.level + 1));
-		const iptLevel = veT`<input class="ve-form-control ve-input-xs ve-text-center ve-charsheet__ipt-level" title="Class level">`;
+		const iptLevel = veT`<input class="ve-form-control ve-input-xs ve-text-center ve-charsheet__ipt-level" title="Class level" inputmode="numeric">`;
 		iptLevel.vee.val(clsState.level);
 		iptLevel.vee.onn("change", () => {
 			const n = Math.round(Number(iptLevel.vee.val()));
@@ -302,12 +254,13 @@ export class CharSheetUiBuild {
 			this._parent.setClassLevel(clsState.id, n);
 		});
 
-		const btnRemove = veT`<button class="ve-btn ve-btn-xs ve-btn-danger" title="Remove class"><span class="glyphicon glyphicon-trash"></span></button>`
+		const btnRemove = CharSheetUiUtil.getBtnRemove(`Remove ${clsState.name} class`)
 			.vee.onn("click", () => this._parent.pRemoveClass(clsState.id));
 
-		const btnSubclass = cls?.subclasses?.length
-			? veT`<button class="ve-btn ve-btn-xs ve-btn-default" title="Choose ${(cls.subclassTitle || "subclass").qq()}"><span class="glyphicon glyphicon-pencil"></span></button>`
-				.vee.onn("click", () => this._parent.pPickSubclass(clsState.id))
+		// Once required, the subclass picker appears with the other pending choices below.
+		const isPending = this._derived.choiceSlots.some(slot => slot.type === CharSheetConsts.CHOICE_TYPE_SUBCLASS && slot.classId === clsState.id);
+		const btnSubclass = cls?.subclasses?.length && !isPending
+			? this._getBtnPick({isChosen: !!subclass, label: cls.subclassTitle || "Subclass", fnClick: () => this._parent.pPickSubclass(clsState.id)})
 			: null;
 
 		const htmlName = cls
@@ -315,16 +268,18 @@ export class CharSheetUiBuild {
 			: `${clsState.name.qq()} <span class="ve-muted">(not found; is its source loaded?)</span>`;
 		const htmlSubclass = subclass
 			? Renderer.get().render(`{@class ${cls.name}|${cls.source}|${subclass.shortName || subclass.name}|${subclass.shortName || subclass.name}|${subclass.source}}`)
-			: `<span class="ve-muted">${(cls?.subclassTitle || "Subclass").qq()}: none</span>`;
+			: null;
 
 		return veT`<div class="ve-charsheet__class-row">
-			<div class="ve-flex-v-center ve-flex-wrap">
-				<span class="ve-charsheet__class-row-name">${htmlName}${ix === 0 && this._state.classes.length > 1 ? ` <span class="ve-muted ve-small">(starting class)</span>` : ""}</span>
-				<div class="ve-btn-group ve-flex-v-center ve-ml-2">${btnDown}${iptLevel}${btnUp}</div>
-				<span class="ve-ml-2">${htmlSubclass}</span>
-				${btnSubclass ? veT`<span class="ve-ml-1">${btnSubclass}</span>` : null}
+			<div class="ve-charsheet__controls">
+				<span>${htmlName}${ix === 0 && this._state.classes.length > 1 ? ` <span class="ve-muted ve-small">(starting)</span>` : ""}</span>
+				<div class="ve-flex-v-center ve-small">
+					<span class="ve-mr-1">Level</span>
+					<div class="ve-btn-group ve-flex-v-center">${btnDown}${iptLevel}${btnUp}</div>
+				</div>
 				<span class="ve-ml-auto">${btnRemove}</span>
 			</div>
+			${btnSubclass ? veT`<div class="ve-charsheet__controls ve-mt-1">${htmlSubclass}${btnSubclass}</div>` : null}
 			${this._state.hpMethod === CharSheetConsts.HP_METHOD_ROLLED && cls ? this._render_classRowHpRolls({clsState, cls, ix}) : null}
 		</div>`;
 	}
@@ -350,7 +305,7 @@ export class CharSheetUiBuild {
 			ipts.push(ipt);
 		}
 
-		const btnRoll = veT`<button class="ve-btn ve-btn-xs ve-btn-default ve-ml-1" title="Roll hit points for every level which has no value yet"><span class="glyphicon glyphicon-random"></span> Roll</button>`
+		const btnRoll = veT`<button class="ve-btn ve-btn-xs ve-btn-default ve-ml-1" title="Roll hit points for every level which has no value yet"><span aria-hidden="true" class="glyphicon glyphicon-random"></span> Roll</button>`
 			.vee.onn("click", () => {
 				const hpRolls = {...(clsState.hpRolls || {})};
 				for (let lvl = lvlStart; lvl <= clsState.level; ++lvl) {
@@ -373,7 +328,7 @@ export class CharSheetUiBuild {
 	// region Ability scores
 
 	_render_abilities () {
-		const selMethod = veE({tag: "select", clazz: "ve-form-control ve-input-xs ve-charsheet__sel-inline"});
+		const selMethod = veE({tag: "select", title: "Ability score method", clazz: "ve-form-control ve-input-xs ve-charsheet__sel-inline"});
 		selMethod.innerHTML = CharSheetConsts.ABILITY_METHODS
 			.map(it => `<option value="${it}">${CharSheetConsts.ABILITY_METHOD_TO_FULL[it].qq()}</option>`)
 			.join("");
@@ -385,119 +340,142 @@ export class CharSheetUiBuild {
 		this._parent._addHookBase("abilityMethod", hkMethod);
 		hkMethod();
 
-		const dispInfo = veT`<div class="ve-flex-v-center ve-flex-wrap ve-small ve-mt-1"></div>`;
-		const wrpTable = veT`<div class="ve-charsheet__ability-table ve-mt-1"></div>`;
+		const dispInfo = veT`<div class="ve-charsheet__controls ve-small ve-mt-2"></div>`;
+		const hkInfo = () => this._render_abilities_info(dispInfo);
+		["abilityMethod", "abilityBase", "abilityRolls"].forEach(prop => this._parent._addHookBase(prop, hkInfo));
+		hkInfo();
 
-		const hk = () => {
-			this._render_abilities_info(dispInfo);
-			this._render_abilities_table(wrpTable);
-		};
-		["abilityMethod", "abilityBase", "abilityRolls", "abilityBonusMisc"].forEach(prop => this._parent._addHookBase(prop, hk));
-		this._addHookDerived("abilities", hk);
-		hk();
-
-		return this._getSection({
-			num: 5,
-			title: "Ability Scores",
-			help: "Set your base scores; bonuses from your race, ability score improvements, feats, and items are added automatically.",
-			body: veT`<div class="ve-flex-col">
-				<label class="ve-flex-v-center"><span class="ve-mr-2 ve-small">Method:</span>${selMethod}</label>
-				${dispInfo}
-				${wrpTable}
-			</div>`,
-		});
+		return veT`<div>
+			<div class="ve-charsheet__build-head">
+				<h3>Ability Scores</h3>
+				${selMethod}
+			</div>
+			<table class="ve-charsheet__ability-table" aria-label="Ability scores">
+				<thead><tr>
+					<th>Ability</th>
+					<th>Base</th>
+					<th title="Bonuses from race, class, feats, and items">Bonus</th>
+					<th title="Manual adjustments">Extra</th>
+					<th>Total</th>
+					<th title="Modifier">Mod.</th>
+				</tr></thead>
+				<tbody>${Parser.ABIL_ABVS.map(ab => this._render_abilities_row(ab))}</tbody>
+			</table>
+			${dispInfo}
+		</div>`;
 	}
 
 	_render_abilities_info (dispInfo) {
 		dispInfo.vee.empty();
 		switch (this._state.abilityMethod) {
 			case CharSheetConsts.ABILITY_METHOD_ARRAY: {
-				dispInfo.vee.html(`Assign each of ${CharSheetConsts.STANDARD_ARRAY.join(", ")} to one ability.`);
+				dispInfo.vee.txt("Choose a score to swap it with another ability.");
 				break;
 			}
 			case CharSheetConsts.ABILITY_METHOD_POINT_BUY: {
 				const spent = CharSheetCalc.getPointBuySpent(this._state.abilityBase);
 				const isOver = spent > CharSheetConsts.POINT_BUY_BUDGET;
-				dispInfo.vee.html(`Points spent: <b class="${isOver ? "ve-charsheet__text-warning" : ""}">${spent}</b>&nbsp;/ ${CharSheetConsts.POINT_BUY_BUDGET}. Scores range from 8 to 15.`);
+				dispInfo.vee.html(`<span class="${isOver ? "ve-charsheet__text-warning" : ""}"><b>${spent} / ${CharSheetConsts.POINT_BUY_BUDGET}</b> points spent${isOver ? " (over budget)" : ""}</span>`);
 				break;
 			}
 			case CharSheetConsts.ABILITY_METHOD_ROLLED: {
-				const btnReroll = veT`<button class="ve-btn ve-btn-xs ve-btn-default ve-ml-2"><span class="glyphicon glyphicon-random"></span> Reroll</button>`
+				const btnReroll = veT`<button class="ve-btn ve-btn-xs ve-btn-default ve-ml-2"><span aria-hidden="true" class="glyphicon glyphicon-random"></span> Reroll</button>`
 					.vee.onn("click", () => this._parent.pRerollAbilities());
-				dispInfo.vee.appends(veT`<span>Rolled: <b>${(this._state.abilityRolls || []).join(", ") || "\u2014"}</b>. Assign each roll to one ability.</span>`);
+				dispInfo.vee.appends(veT`<span>Rolled: <b>${(this._state.abilityRolls || []).join(", ") || "\u2014"}</b></span>`);
 				dispInfo.vee.appends(btnReroll);
 				break;
 			}
-			default: dispInfo.vee.html("Enter your scores.");
+			default: dispInfo.vee.txt("Enter base scores. Bonuses apply automatically.");
 		}
 	}
 
-	_render_abilities_table (wrpTable) {
-		const d = this._derived;
-		const method = this._state.abilityMethod;
-		const fmt = n => n ? UiUtil.intToBonus(n) : `<span class="ve-muted">\u2014</span>`;
-
-		const rows = Parser.ABIL_ABVS.map(ab => {
-			const meta = d.abilities[ab];
-
-			const iptMisc = veT`<input class="ve-form-control ve-input-xs ve-text-center" title="Any other bonus, e.g. from a magic tome">`;
-			iptMisc.vee.val(this._state.abilityBonusMisc?.[ab] || "");
-			iptMisc.vee.onn("change", () => {
-				const n = Math.round(Number(iptMisc.vee.val() || 0));
-				this._parent.setAbilityBonusMisc(ab, isNaN(n) ? 0 : n);
+	_render_abilities_row (ab) {
+		const name = Parser.attAbvToFull(ab);
+		const cellBase = veT`<td data-ability="${ab}"></td>`;
+		const cellBonus = veT`<td class="ve-help-subtle"></td>`;
+		const iptMisc = veT`<input class="ve-form-control ve-input-xs ve-text-center" aria-label="Extra ${name} bonus" title="Any additional ${name} bonus">`
+			.vee.onn("change", () => {
+				const n = Math.round(Number(iptMisc.vee.val()));
+				if (!Number.isFinite(n)) return iptMisc.vee.val(this._derived.abilities[ab].misc || "");
+				iptMisc.vee.val(n || "");
+				this._parent.setAbilityBonusMisc(ab, n);
 			});
+		const cellTotal = veT`<td class="ve-bold ve-help-subtle"></td>`;
+		const cellMod = veT`<td></td>`;
 
-			return veT`<div class="ve-charsheet__ability-table-row">
-				<div class="ve-bold">${Parser.attAbvToFull(ab)}</div>
-				<div>${this._render_abilities_baseInput({ab, method})}</div>
-				<div class="ve-text-center">${fmt(meta.race)}</div>
-				<div class="ve-text-center">${fmt(meta.asi)}</div>
-				<div class="ve-text-center">${fmt(meta.feat)}</div>
-				<div>${iptMisc}</div>
-				<div class="ve-text-center ve-bold ve-help-subtle" title="${CharSheetUiUtil.getTitle(meta.breakdown).qq()}">${meta.total}</div>
-				<div class="ve-text-center">${UiUtil.intToBonus(meta.mod)}</div>
-			</div>`;
-		});
+		// Keep inputs mounted between edits so tabbing through the scores retains focus.
+		let syncBase;
+		const hkMethod = () => {
+			syncBase = this._render_abilities_baseInput({ab, name, cellBase});
+			syncBase();
+		};
+		this._parent._addHookBase("abilityMethod", hkMethod);
+		this._parent._addHookBase("abilityRolls", hkMethod);
+		hkMethod();
+		this._parent._addHookBase("abilityBase", () => syncBase());
 
-		wrpTable.vee.empty().vee.appends(veT`<div class="ve-flex-col">
-			<div class="ve-charsheet__ability-table-row ve-charsheet__ability-table-head">
-				<div>Ability</div><div class="ve-text-center">Base</div><div class="ve-text-center">Race</div><div class="ve-text-center" title="Ability Score Improvements">ASI</div><div class="ve-text-center">Feat</div><div class="ve-text-center">Misc.</div><div class="ve-text-center">Score</div><div class="ve-text-center">Mod.</div>
-			</div>
-			${rows}
-		</div>`);
+		const hk = () => {
+			const {base, misc, total, mod, breakdown} = this._derived.abilities[ab];
+			const bonus = total - base - misc;
+			const title = CharSheetUiUtil.getTitle(breakdown);
+			iptMisc.vee.val(misc || "");
+			cellBonus.vee.txt(bonus ? UiUtil.intToBonus(bonus) : "\u2014").vee.attr("title", title);
+			cellTotal.vee.txt(total).vee.attr("title", title);
+			cellMod.vee.txt(UiUtil.intToBonus(mod));
+		};
+		this._addHookDerived("abilities", hk);
+		hk();
+
+		return veT`<tr>
+			<th scope="row"><span class="ve-mobile-xs__hidden">${name}</span><span class="ve-mobile-xs__visible" title="${name}">${ab.toUpperCase()}</span></th>
+			${cellBase}
+			${cellBonus}
+			<td>${iptMisc}</td>
+			${cellTotal}
+			${cellMod}
+		</tr>`;
 	}
 
-	_render_abilities_baseInput ({ab, method}) {
-		const cur = this._state.abilityBase?.[ab] ?? CharSheetConsts.ABILITY_SCORE_DEFAULT;
+	_render_abilities_baseInput ({ab, name, cellBase}) {
+		const method = this._state.abilityMethod;
+		const getBase = () => this._state.abilityBase?.[ab] ?? CharSheetConsts.ABILITY_SCORE_DEFAULT;
+		cellBase.vee.empty();
 
 		switch (method) {
 			case CharSheetConsts.ABILITY_METHOD_ARRAY:
 			case CharSheetConsts.ABILITY_METHOD_ROLLED: {
 				const pool = method === CharSheetConsts.ABILITY_METHOD_ARRAY ? CharSheetConsts.STANDARD_ARRAY : (this._state.abilityRolls || []);
-				const sel = veE({tag: "select", clazz: "ve-form-control ve-input-xs ve-text-center", title: "Picking a value another ability already has swaps the two"});
+				const sel = veT`<select class="ve-form-control ve-input-xs ve-text-center" aria-label="Base ${name}" title="Choose a score to swap it with another ability"></select>`;
 				sel.innerHTML = pool.unique().map(n => `<option value="${n}">${n}</option>`).join("");
-				sel.value = `${cur}`;
 				sel.addEventListener("change", () => this._parent.setAbilityBaseFromPool(ab, Number(sel.value)));
-				return sel;
+				cellBase.vee.appends(sel);
+				return () => sel.value = `${getBase()}`;
 			}
 
 			case CharSheetConsts.ABILITY_METHOD_POINT_BUY: {
-				const btnDown = veT`<button class="ve-btn ve-btn-xs ve-btn-default" ${cur <= 8 ? "disabled" : ""}>\u2212</button>`
-					.vee.onn("click", () => this._parent.setAbilityBase(ab, cur - 1));
-				const btnUp = veT`<button class="ve-btn ve-btn-xs ve-btn-default" ${cur >= 15 ? "disabled" : ""}>+</button>`
-					.vee.onn("click", () => this._parent.setAbilityBase(ab, cur + 1));
-				return veT`<div class="ve-flex-vh-center" title="Costs ${CharSheetCalc.getPointBuyCost(cur) ?? "?"} points">${btnDown}<span class="ve-charsheet__point-buy-val">${cur}</span>${btnUp}</div>`;
+				const btnDown = veT`<button class="ve-btn ve-btn-xs ve-btn-default" aria-label="Decrease ${name}">\u2212</button>`
+					.vee.onn("click", () => this._parent.setAbilityBase(ab, getBase() - 1));
+				const btnUp = veT`<button class="ve-btn ve-btn-xs ve-btn-default" aria-label="Increase ${name}">+</button>`
+					.vee.onn("click", () => this._parent.setAbilityBase(ab, getBase() + 1));
+				const disp = veT`<span class="ve-charsheet__point-buy-val"></span>`;
+				cellBase.vee.appends(veT`<div class="ve-flex-vh-center">${btnDown}${disp}${btnUp}</div>`);
+				return () => {
+					const cur = getBase();
+					btnDown.disabled = cur <= 8;
+					btnUp.disabled = cur >= 15;
+					disp.vee.txt(cur).vee.attr("title", `Costs ${CharSheetCalc.getPointBuyCost(cur) ?? "?"} points`);
+				};
 			}
 
 			default: {
-				const ipt = veT`<input class="ve-form-control ve-input-xs ve-text-center" type="number" min="1" max="30">`;
-				ipt.vee.val(cur);
+				const ipt = veT`<input class="ve-form-control ve-input-xs ve-text-center" aria-label="Base ${name}" type="number" min="1" max="30">`;
 				ipt.vee.onn("change", () => {
 					const n = Math.round(Number(ipt.vee.val()));
-					if (isNaN(n)) return ipt.vee.val(cur);
+					if (isNaN(n)) return ipt.vee.val(getBase());
 					this._parent.setAbilityBase(ab, Math.max(1, Math.min(30, n)));
 				});
-				return ipt;
+				cellBase.vee.appends(ipt);
+				return () => ipt.vee.val(getBase());
 			}
 		}
 	}
@@ -514,16 +492,15 @@ export class CharSheetUiBuild {
 		const hk = () => {
 			wrpList.vee.empty();
 			const feats = this._derived.feats || [];
-			if (!feats.length) wrpList.vee.appends(veT`<div class="ve-muted ve-small">No feats.</div>`);
 			feats.forEach(({name, source, keyBase, sourceLabel}) => {
 				const idCustom = keyBase.startsWith("custom:") ? keyBase.split("|")[0].slice("custom:".length) : null;
 				const btnRemove = idCustom
-					? veT`<button class="ve-btn ve-btn-xs ve-btn-danger ve-ml-auto" title="Remove feat"><span class="glyphicon glyphicon-trash"></span></button>`
+					? CharSheetUiUtil.getBtnRemove(`Remove ${name} feat`)
 						.vee.onn("click", () => this._parent.removeFeatCustom(idCustom))
 					: null;
 				wrpList.vee.appends(veT`<div class="ve-flex-v-center ve-charsheet__list-row">
 					<span>${CharSheetUiUtil.getEntityLinkHtml({tag: "feat", name, source})}</span>
-					<span class="ve-muted ve-small ve-ml-2">${idCustom ? "Added manually" : sourceLabel.qq()}</span>
+					<span class="ve-muted ve-small ve-ml-2">${idCustom ? "" : sourceLabel.qq()}</span>
 					${btnRemove}
 				</div>`);
 			});
@@ -531,19 +508,13 @@ export class CharSheetUiBuild {
 		this._addHookDerived("feats", hk);
 		hk();
 
-		const btnAdd = veT`<button class="ve-btn ve-btn-xs ve-btn-default ve-mt-1"><span class="glyphicon glyphicon-plus"></span> Add Feat</button>`
+		const btnAdd = veT`<button class="ve-btn ve-btn-xs ve-btn-default" title="Add a feat in addition to those granted by your choices"><span aria-hidden="true" class="glyphicon glyphicon-plus"></span> Add Feat</button>`
 			.vee.onn("click", () => this._parent.pAddFeat());
 
 		return this._getSection({
-			num: 6,
 			title: "Feats",
 			group: this.constructor._GROUP_FEATS,
-			help: "Feats from your race, background, and ability score improvements appear here automatically. Add any other feats (e.g. ones granted by your DM) with the button.",
-			body: veT`<div class="ve-flex-col">
-				${wrpList}
-				<div>${btnAdd}</div>
-				${this._renderSlotList({group: this.constructor._GROUP_FEATS})}
-			</div>`,
+			body: veT`<div>${wrpList}${btnAdd}</div>`,
 		});
 	}
 
@@ -557,18 +528,51 @@ export class CharSheetUiBuild {
 		const getRow = (label, ipt, title) => veT`<label class="ve-charsheet__adjust-row" title="${title.qq()}"><span>${label}</span>${ipt}</label>`;
 		const getIpt = (prop, opts = {}) => ComponentUiUtil.getIptInt(this._parent, prop, 0, {html: `<input class="ve-form-control ve-input-xs ve-text-center">`, ...opts});
 
-		return this._getSection({
-			num: 7,
-			title: "Adjustments",
-			help: "For anything the sheet does not handle by itself, such as an unusual magic item or a ruling from your DM. Saving throw and skill proficiencies can be changed by clicking their circles on the Character tab.",
-			body: veT`<div class="ve-charsheet__adjust-grid">
+		const dispCount = veT`<span class="ve-muted"></span>`;
+		const props = ["acBonusMisc", "initiativeBonusMisc", "speedBonusMisc", "hpMaxBonus", "hpMaxOverride"];
+		const hk = () => {
+			const count = props.filter(prop => prop === "hpMaxOverride" ? this._state[prop] != null : !!this._state[prop]).length;
+			dispCount.vee.txt(count ? `(${count})` : "");
+		};
+		props.forEach(prop => this._parent._addHookBase(prop, hk));
+		hk();
+
+		return veT`<details class="ve-charsheet__adjust">
+			<summary>Manual Adjustments ${dispCount}</summary>
+			<div class="ve-charsheet__adjust-grid">
 				${getRow("Armor Class bonus", getIpt("acBonusMisc"), "Added to your Armor Class")}
 				${getRow("Initiative bonus", getIpt("initiativeBonusMisc"), "Added to your initiative")}
 				${getRow("Speed bonus (ft.)", getIpt("speedBonusMisc"), "Added to your walking speed")}
-				${getRow("Hit point maximum bonus", getIpt("hpMaxBonus"), "Added to your hit point maximum")}
-				${getRow("Hit point maximum override", getIpt("hpMaxOverride", {isAllowNull: true}), "Replaces the calculated hit point maximum. Leave blank to use the calculated value.")}
-			</div>`,
-		});
+				${getRow("Max HP bonus", getIpt("hpMaxBonus"), "Added to your hit point maximum")}
+				${getRow("Max HP override", getIpt("hpMaxOverride", {isAllowNull: true}), "Replaces the calculated hit point maximum. Leave blank to use the calculated value.")}
+			</div>
+		</details>`;
+	}
+
+	_render_summary () {
+		const getStat = (label, prop, fnDisplay) => {
+			const value = veT`<b></b>`;
+			const hk = () => {
+				const meta = this._derived[prop];
+				value.vee.txt(fnDisplay(meta)).vee.attr("title", CharSheetUiUtil.getTitle(meta.breakdown));
+			};
+			this._addHookDerived(prop, hk);
+			hk();
+			return veT`<div>${value}<span>${label}</span></div>`;
+		};
+
+		const wrp = veT`<div class="ve-charsheet__summary">
+			${getStat("Level", "totalLevel", level => level)}
+			${getStat("Proficiency", "pb", pb => UiUtil.intToBonus(pb))}
+			${getStat("Max HP", "hp", hp => hp.max)}
+			${getStat("AC", "ac", ac => ac.total)}
+			${getStat("Initiative", "initiative", initiative => UiUtil.intToBonus(initiative.total))}
+			${getStat("Speed", "speed", speed => `${speed.walk} ft.`)}
+		</div>`;
+		const hk = () => wrp.vee.toggle(!!this._derived.classSummary);
+		this._addHookDerived("classSummary", hk);
+		hk();
+		return wrp;
 	}
 
 	// endregion
@@ -581,6 +585,9 @@ export class CharSheetUiBuild {
 		const wrp = veT`<div class="ve-charsheet__slots"></div>`;
 
 		const hk = () => {
+			// A choice can change the available options. Restore keyboard focus after rebuilding the list.
+			const focusedSelect = wrp.contains(document.activeElement) ? document.activeElement : null;
+			const ixFocus = focusedSelect?.matches("select") ? [...wrp.querySelectorAll("select")].indexOf(focusedSelect) : -1;
 			wrp.vee.empty();
 			const slots = (this._derived.choiceSlots || []).filter(slot => this.constructor.getSlotGroup(slot) === group);
 
@@ -600,6 +607,7 @@ export class CharSheetUiBuild {
 			}
 
 			wrp.vee.toggle(!!slots.length);
+			if (ixFocus >= 0) wrp.querySelectorAll("select")[ixFocus]?.focus({preventScroll: true});
 		};
 		this._addHookDerived("choiceSlots", hk);
 		this._addHookDerived("pendingChoices", hk);
@@ -612,25 +620,28 @@ export class CharSheetUiBuild {
 	_renderSlot (slot) {
 		const isPending = (this._derived.pendingChoices || []).includes(slot.key);
 		return veT`<div class="ve-charsheet__slot ${isPending ? "ve-charsheet__slot--pending" : ""}">
-			<div class="ve-charsheet__slot-head">${this._getSlotLabelHtml(slot)}</div>
+			${slot.type === CharSheetConsts.CHOICE_TYPE_SUBCLASS ? null : `<div class="ve-charsheet__slot-head">${this._getSlotLabelHtml(slot)}</div>`}
 			${this._renderSlotBody(slot)}
 		</div>`;
 	}
 
 	_getSlotLabelHtml (slot) {
-		const htmlSource = `<span class="ve-muted ve-small">${(slot.sourceLabel || "").qq()}</span>`;
+		const htmlSource = slot.sourceLabel && !/^(Race|Class|Background): /.test(slot.sourceLabel)
+			? `<span class="ve-muted ve-small">${slot.sourceLabel.qq()}</span>`
+			: "";
 		switch (slot.type) {
 			case CharSheetConsts.CHOICE_TYPE_ASI: return `${slot.label.qq()} ${htmlSource}`;
-			case CharSheetConsts.CHOICE_TYPE_SUBCLASS: return `Choose a ${slot.label.qq()} ${htmlSource}`;
 			case CharSheetConsts.CHOICE_TYPE_OPTIONAL_FEATURE: return `${(slot.label || "Options").qq()}: choose ${Parser.numberToText(slot.count)} ${htmlSource}`;
 			case CharSheetConsts.CHOICE_TYPE_SPELL_SET: return `Choose an option ${htmlSource}`;
 		}
 
 		const isCantrip = slot.type === CharSheetConsts.CHOICE_TYPE_SPELL && /(^|\|)level=0(\||$)/i.test(slot.filterExpression || "");
 		const [singular, plural] = isCantrip ? ["cantrip", "cantrips"] : (this.constructor._TYPE_TO_NAME[slot.type] || ["option", "options"]);
+		const typeName = slot.count === 1 ? singular : plural;
 		const parts = [];
 		if (slot.label) parts.push(`${slot.label.qq()}:`);
-		parts.push(`Choose ${Parser.numberToText(slot.count)} ${slot.count === 1 ? singular : plural}`);
+		if (slot.type === CharSheetConsts.CHOICE_TYPE_SPELL && !slot.from) parts.push(`Choose ${Parser.numberToText(slot.count)} ${typeName}`);
+		else parts.push(typeName.uppercaseFirst());
 		if (slot.recharge) parts.push(`(${slot.recharge.qq()})`);
 		return `${parts.join(" ")} ${htmlSource}`;
 	}
@@ -681,8 +692,9 @@ export class CharSheetUiBuild {
 
 		const sels = picks.map((valCur, i) => {
 			const sel = veE({tag: "select", clazz: "ve-form-control ve-input-xs ve-charsheet__slot-sel"});
+			sel.setAttribute("aria-label", `${slot.label || CharSheetConsts.CHOICE_TYPE_TO_FULL[slot.type]} ${i + 1} (${slot.sourceLabel})`);
 			sel.innerHTML = [
-				`<option value="">\u2014 Choose \u2014</option>`,
+				`<option value="">Select…</option>`,
 				...options.map(opt => {
 					const isTaken = opt.value !== valCur && picks.some((p, j) => j !== i && p === opt.value);
 					const suffix = opt.isAlready && opt.value !== valCur ? " (already have)" : "";
@@ -747,7 +759,7 @@ export class CharSheetUiBuild {
 	}
 
 	_renderSlotBody_subclass (slot) {
-		return veT`<div>${this._getBtnPick({isChosen: false, textChoose: `Choose ${slot.label}`, textChange: "", fnClick: () => this._parent.pPickSubclass(slot.classId)})}</div>`;
+		return veT`<div>${this._getBtnPick({label: slot.label, fnClick: () => this._parent.pPickSubclass(slot.classId)})}</div>`;
 	}
 
 	_renderSlotBody_feat (slot) {
@@ -769,8 +781,7 @@ export class CharSheetUiBuild {
 		const feat = uidCur ? this._data.getFeat(uidCur) : null;
 		const btn = this._getBtnPick({
 			isChosen: !!feat,
-			textChoose: "Choose Feat",
-			textChange: "Change",
+			label: "Feat",
 			fnClick: async () => {
 				const [selected] = await this._data.pGetModalSelection({
 					modalFilter: this._data.getModalFilterFeats({sources: this._state.sources}),
@@ -791,16 +802,16 @@ export class CharSheetUiBuild {
 
 		const rows = picks.map(uid => {
 			const ent = fnGetEntity(uid);
-			const btnRemove = veT`<button class="ve-btn ve-btn-xxs ve-btn-danger" title="Remove"><span class="glyphicon glyphicon-trash"></span></button>`
+			const btnRemove = CharSheetUiUtil.getBtnRemove(`Remove ${ent?.name || uid}`)
 				.vee.onn("click", () => this._parent.setChoice(slot.key, picks.filter(it => it !== uid)));
 			return veT`<div class="ve-flex-v-center ve-charsheet__list-row">
+				<span>${ent ? CharSheetUiUtil.getEntityLinkHtml({tag, name: ent.name, source: ent.source}) : uid.qq()}</span>
 				${btnRemove}
-				<span class="ve-ml-2">${ent ? CharSheetUiUtil.getEntityLinkHtml({tag, name: ent.name, source: ent.source}) : uid.qq()}</span>
 			</div>`;
 		});
 
 		const isFull = picks.length >= slot.count;
-		const btnAdd = veT`<button class="ve-btn ve-btn-xs ${isFull ? "ve-btn-default" : "ve-btn-primary"}" ${isFull ? "disabled" : ""}><span class="glyphicon glyphicon-plus"></span> Choose</button>`
+		const btnAdd = veT`<button class="ve-btn ve-btn-xs ve-btn-default"><span aria-hidden="true" class="glyphicon glyphicon-plus"></span> Choose</button>`
 			.vee.onn("click", async () => {
 				const selected = await this._data.pGetModalSelection({modalFilter: fnGetModal(), filterExpression: slot.filterExpression});
 				if (!selected?.length) return;
@@ -813,7 +824,7 @@ export class CharSheetUiBuild {
 				this._parent.setChoice(slot.key, nxt.slice(0, slot.count));
 			});
 
-		return veT`<div class="ve-flex-col">${rows}<div class="ve-mt-1">${btnAdd}</div></div>`;
+		return veT`<div class="ve-flex-col">${rows}${isFull ? null : veT`<div>${btnAdd}</div>`}</div>`;
 	}
 
 	_renderSlotBody_asi (slot) {
@@ -822,7 +833,7 @@ export class CharSheetUiBuild {
 		const keyFeat = `${slot.key}|feat`;
 		const mode = this._parent.getChoice(keyMode)[0] || CharSheetConsts.ASI_MODE_ASI;
 
-		const selMode = veE({tag: "select", clazz: "ve-form-control ve-input-xs ve-charsheet__sel-inline"});
+		const selMode = veE({tag: "select", title: "Ability score improvement or feat", clazz: "ve-form-control ve-input-xs ve-charsheet__sel-inline"});
 		selMode.innerHTML = `<option value="${CharSheetConsts.ASI_MODE_ASI}">Increase ability scores</option><option value="${CharSheetConsts.ASI_MODE_FEAT}">Take a feat instead</option>`;
 		selMode.value = mode;
 		selMode.addEventListener("change", () => this._parent.setChoice(keyMode, [selMode.value]));
@@ -837,8 +848,9 @@ export class CharSheetUiBuild {
 			const picks = this._getPicksPadded(keyAbilities, 2);
 			const sels = picks.map((valCur, i) => {
 				const sel = veE({tag: "select", clazz: "ve-form-control ve-input-xs ve-charsheet__slot-sel"});
+				sel.setAttribute("aria-label", `Ability increase ${i + 1} (${slot.sourceLabel})`);
 				sel.innerHTML = [
-					`<option value="">\u2014 Choose \u2014</option>`,
+					`<option value="">Select…</option>`,
 					...Parser.ABIL_ABVS.map(ab => `<option value="${ab}">${Parser.attAbvToFull(ab)} (${this._derived.abilities[ab].total})</option>`),
 				].join("");
 				sel.value = valCur ?? "";
@@ -851,7 +863,7 @@ export class CharSheetUiBuild {
 			});
 			body = veT`<div class="ve-flex-col">
 				<div class="ve-charsheet__slot-sels">${sels}</div>
-				<div class="ve-muted ve-small">Pick the same ability twice for +2. Scores cannot be raised above ${CharSheetConsts.ABILITY_SCORE_MAX}.</div>
+				<div class="ve-muted ve-small">Choose the same ability twice for +2 (max ${CharSheetConsts.ABILITY_SCORE_MAX}).</div>
 			</div>`;
 		}
 

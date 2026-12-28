@@ -99,7 +99,7 @@ class CharSheetPage {
 	// region Toolbar
 
 	static _getCharacterDisplayName (character, ix) {
-		const name = character.state?.name?.trim() || `Unnamed Character ${ix + 1}`;
+		const name = character.state?.name?.trim() || `Unnamed ${ix + 1}`;
 		const classes = (character.state?.classes || []).map(it => `${it.name} ${it.level}`).join("/");
 		return classes ? `${name} (${classes})` : name;
 	}
@@ -118,22 +118,31 @@ class CharSheetPage {
 		this._selCharacter.addEventListener("change", () => this._doSetActiveCharacter(this._selCharacter.value));
 		this._doUpdateCharacterSelect();
 
-		const getBtn = ({icon, title, text = "", type = "default", fn}) => veT`<button class="ve-btn ve-btn-xs ve-btn-${type}" title="${title.qq()}"><span class="glyphicon ${icon}"></span>${text ? ` ${text}` : ""}</button>`
-			.vee.onn("click", evt => fn(evt));
-
-		const btnNew = getBtn({icon: "glyphicon-plus", title: "New character", text: "New", fn: () => this._pDoNew()});
-		const btnDuplicate = getBtn({icon: "glyphicon-duplicate", title: "Duplicate this character", fn: () => this._pDoDuplicate()});
-		const btnDelete = getBtn({icon: "glyphicon-trash", title: "Delete this character", type: "danger", fn: () => this._pDoDelete()});
-		const btnImport = getBtn({icon: "glyphicon-upload", title: "Load a character from a file", fn: () => this._pDoImport()});
-		const btnExport = getBtn({icon: "glyphicon-download", title: "Save this character to a file", fn: () => this._doExport()});
-		const btnPrint = getBtn({icon: "glyphicon-print", title: "Print the character sheet (or save it as a PDF)", text: "Print", fn: () => window.print()});
+		const btnNew = veT`<button class="ve-btn ve-btn-xs ve-btn-default" title="New character"><span aria-hidden="true" class="glyphicon glyphicon-plus"></span> New</button>`
+			.vee.onn("click", () => this._pDoNew());
+		const menu = ContextUtil.getMenu([
+			new ContextUtil.Action("Duplicate Character", () => this._pDoDuplicate()),
+			new ContextUtil.Action("Import from File", () => this._pDoImport()),
+			new ContextUtil.Action("Export to File", () => this._doExport()),
+			null,
+			new ContextUtil.Action("Delete Character", () => this._pDoDelete(), {style: "text-danger"}),
+		]);
+		const btnManage = veT`<button class="ve-btn ve-btn-xs ve-btn-default" title="Manage characters" aria-expanded="false">Manage <span class="ve-caret"></span></button>`
+			.vee.onn("click", evt => {
+				if (menu.isOpen()) return menu.close();
+				const {bottom, right} = btnManage.getBoundingClientRect();
+				ContextUtil.pOpenMenu(evt, menu, {xPos: window.innerWidth - right, isFromRight: true, yPos: window.scrollY + bottom});
+			});
+		menu.on("open", () => btnManage.vee.attr("aria-expanded", "true"));
+		menu.on("close", () => btnManage.vee.attr("aria-expanded", "false"));
+		const btnPrint = veT`<button class="ve-btn ve-btn-xs ve-btn-default" title="Print or save as PDF" aria-label="Print or save as PDF"><span aria-hidden="true" class="glyphicon glyphicon-print"></span><span class="ve-mobile-xs__hidden"> Print</span></button>`
+			.vee.onn("click", () => window.print());
 
 		return veT`<div class="ve-charsheet__toolbar no-print">
-			<label class="ve-flex-v-center ve-mr-2"><span class="ve-mr-1 ve-bold">Character:</span>${this._selCharacter}</label>
-			<div class="ve-btn-group ve-mr-2">${btnNew}${btnDuplicate}${btnDelete}</div>
-			<div class="ve-btn-group ve-mr-2">${btnImport}${btnExport}</div>
+			${this._selCharacter}
+			<div class="ve-btn-group">${btnNew}${btnManage}</div>
+			<span class="ve-ml-auto ve-small ve-muted ve-mobile-sm__hidden">Autosaves in this browser</span>
 			${btnPrint}
-			<span class="ve-ml-auto ve-small ve-muted">Characters are saved in this browser automatically.</span>
 		</div>`;
 	}
 
@@ -156,7 +165,7 @@ class CharSheetPage {
 		const active = this._getActiveCharacter();
 		if (!await InputUiUtil.pGetUserBoolean({
 			title: "Delete Character",
-			htmlDescription: `Delete "${(active.state.name || "Unnamed Character").qq()}"? This cannot be undone. (Use the download button first to keep a copy.)`,
+			htmlDescription: `Delete "${(active.state.name || "Unnamed Character").qq()}"? This cannot be undone. Export first to keep a copy.`,
 			textYes: "Delete",
 			textNo: "Cancel",
 		})) return;

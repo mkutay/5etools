@@ -186,7 +186,7 @@ export class CharSheetUi extends BaseComponent {
 			],
 			{
 				eleParent: parent,
-				additionalClassesWrpHeads: "no-print",
+				additionalClassesWrpHeads: "ve-charsheet__tabs no-print",
 			},
 		);
 		const [tabBuild, tabCharacter, tabSpells, tabDetails] = tabMetas;
@@ -217,11 +217,16 @@ export class CharSheetUi extends BaseComponent {
 		this.setActiveTab(this._state.classes?.length ? "character" : "build");
 	}
 
-	setActiveTab (tabName) {
+	setActiveTab (tabName, {focus = null} = {}) {
 		const tab = this._tabMetas?.[tabName];
 		if (!tab) return;
 		this._setActiveTab({tab});
-		if (tabName === "build") return;
+		const target = tabName === "build" && focus ? this._pageBuild.getFocusTarget(tab.wrpTab, focus) : null;
+		if (target) {
+			target.scrollIntoView({block: "nearest"});
+			target.focus({preventScroll: true});
+			return;
+		}
 		window.scrollTo({top: 0});
 	}
 
@@ -263,7 +268,7 @@ export class CharSheetUi extends BaseComponent {
 
 		const picked = await InputUiUtil.pGetUserMultipleChoice({
 			title: "Choose Sources",
-			htmlDescription: `<div class="ve-mb-2">Only content from these books is offered when picking a race, class, background, feat, spell, and so on. Anything already chosen for this character is kept.</div>`,
+			htmlDescription: `<div class="ve-mb-2">Choose which books to use for new options. Existing choices stay on your sheet.</div>`,
 			values,
 			defaults: values.map((src, ix) => current.has(src.toLowerCase()) ? ix : null).filter(it => it != null),
 			fnDisplay: src => `${Parser.sourceJsonToFull(src)} (${Parser.sourceJsonToAbv(src)})`,

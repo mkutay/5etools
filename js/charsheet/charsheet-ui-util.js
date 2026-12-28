@@ -63,6 +63,10 @@ export class CharSheetUiUtil {
 			<span class="ve-charsheet__box-label-text">${label}</span>
 			${eleControls}
 		</div>`;
+		// Each notes box has one textarea, with its label outside the control.
+		const textarea = body instanceof HTMLElement ? (body.matches("textarea") ? body : body.querySelector("textarea")) : null;
+		if (textarea) textarea.setAttribute("aria-label", eleLabel.querySelector(".ve-charsheet__box-label-text").textContent);
+
 		return veT`<div class="ve-charsheet__box ${clazz}">
 			${isLabelTop ? eleLabel : null}
 			${body}
@@ -82,11 +86,15 @@ export class CharSheetUiUtil {
 
 	/** A circle "bubble", as used for proficiencies, death saves and spell slots on the printed sheet. */
 	static getBubble ({isActive = false, clazz = "", title = ""} = {}) {
-		return veT`<div class="ve-charsheet__bubble ${isActive ? "ve-charsheet__bubble--active" : ""} ${clazz}" ${title ? `title="${title.qq()}"` : ""}></div>`;
+		return veT`<button class="ve-charsheet__bubble ${isActive ? "ve-charsheet__bubble--active" : ""} ${clazz}" aria-pressed="${isActive}" ${title ? `title="${title.qq()}"` : ""}></button>`;
+	}
+
+	static getBtnRemove (title) {
+		return this.getBtnIcon({icon: "glyphicon glyphicon-trash", title, clazz: "ve-charsheet__remove ve-ml-auto"});
 	}
 
 	static getBtnIcon ({icon, title, clazz = "ve-btn-default", text = ""}) {
-		return veT`<button class="ve-btn ve-btn-xs ${clazz} no-print" title="${title.qq()}"><span class="${icon}"></span>${text ? ` ${text}` : ""}</button>`;
+		return veT`<button class="ve-btn ve-btn-xs ${clazz} no-print" title="${title.qq()}"><span class="${icon}" aria-hidden="true"></span>${text ? ` ${text}` : ""}</button>`;
 	}
 
 	// endregion

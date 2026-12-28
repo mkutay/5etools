@@ -15,11 +15,6 @@
 		--charsheet-ok: #5cb85c;
 		--charsheet-accent: #{vars-night.$rgb-name-red--night};
 
-		.ve-charsheet__banner,
-		.ve-charsheet__slot--pending {
-			color: vars-night.$rgb-font--night;
-		}
-
 		.ve-charsheet__rollable {
 			color: vars-night.$rgb-link-blue--night;
 		}

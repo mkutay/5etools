@@ -57,31 +57,31 @@ export class CharSheetUiSpells {
 			// e.g. "Way of the Four Elements" monks cast set spells, and have no spell list of their own
 			const hasSpellList = !!(caster.casterProgression || caster.cantripsKnown);
 
-			const btnAdd = !hasSpellList ? null : veT`<button class="ve-btn ve-btn-xs ve-btn-primary no-print" title="Add spells from the ${caster.className.qq()} spell list"><span class="glyphicon glyphicon-plus"></span> Add ${caster.className.qq()} Spells</button>`
+			const btnAdd = !hasSpellList ? null : veT`<button class="ve-btn ve-btn-xs ve-btn-primary no-print" title="Add spells from the ${caster.className.qq()} spell list"><span aria-hidden="true" class="glyphicon glyphicon-plus"></span> Add ${caster.className.qq()} Spells</button>`
 				.vee.onn("click", () => this._parent.pAddSpells({filterExpression: this._getCasterFilterExpression(caster), classId: caster.classId}));
 
 			const getCount = (label, cnt, max, title) => getStat(
 				label,
 				`<span class="${cnt > max ? "ve-charsheet__spell-stat-over" : ""}">${cnt}/${max}</span>`,
-				cnt > max ? `${title}. You have more than you should!` : title,
+				cnt > max ? `${title}. Over the limit for this level.` : title,
 			);
 
 			const counts = [
-				caster.cantripsKnown != null ? getCount("Cantrips Known", caster.cntCantrips, caster.cantripsKnown, `${caster.className} cantrips on the sheet / cantrips known at this level`) : null,
+				caster.cantripsKnown != null ? getCount("Cantrips", caster.cntCantrips, caster.cantripsKnown, `${caster.className} cantrips on the sheet / cantrips known at this level`) : null,
 				caster.spellsKnown != null ? getCount(caster.preparedCount != null ? "Spellbook" : "Spells Known", caster.cntLeveled, caster.spellsKnown, `${caster.className} spells on the sheet / spells known at this level`) : null,
 				caster.preparedCount != null ? getCount("Prepared", caster.cntPrepared, caster.preparedCount, `Prepared ${caster.className} spells / spells you can prepare after a long rest`) : null,
-				hasSpellList ? getStat("Highest Spell Level", caster.maxSpellLevel ? Parser.getOrdinalForm(caster.maxSpellLevel) : "\u2014", `The highest level of ${caster.className} spell you can learn`) : null,
+				hasSpellList ? getStat("Max Level", caster.maxSpellLevel ? Parser.getOrdinalForm(caster.maxSpellLevel) : "\u2014", `The highest level of ${caster.className} spell you can learn`) : null,
 			].filter(Boolean).join("");
 
 			return veT`<div class="ve-charsheet__spell-header">
 				<div class="ve-charsheet__spell-header-name">
 					<div class="ve-charsheet__spell-stat-val">${caster.name.qq()}</div>
-					<div class="ve-charsheet__attr-label">Spellcasting Class</div>
+					<div class="ve-charsheet__attr-label">Class</div>
 				</div>
 				<div class="ve-charsheet__spell-header-stats">
-					${getStat("Spellcasting Ability", Parser.attAbvToFull(caster.ability))}
+					${getStat("Ability", Parser.attAbvToFull(caster.ability))}
 					${getStat("Spell Save DC", caster.saveDc)}
-					${getStat("Spell Attack Bonus", UiUtil.intToBonus(caster.attackBonus))}
+					${getStat("Attack Bonus", UiUtil.intToBonus(caster.attackBonus))}
 					${counts}
 				</div>
 				${btnAdd ? veT`<div class="ve-flex-v-center">${btnAdd}</div>` : null}
@@ -92,15 +92,18 @@ export class CharSheetUiSpells {
 			? `<div class="ve-small ve-mb-1">${otherAbilities.map(it => `<b>${Parser.attAbvToFull(it.ability)}</b> spellcasting (${it.sourceLabel.qq()}): save DC ${it.saveDc}, attack ${UiUtil.intToBonus(it.attackBonus)}`).join("<br>")}</div>`
 			: null;
 
-		const btnAddAny = veT`<button class="ve-btn ve-btn-xs ve-btn-default no-print"><span class="glyphicon glyphicon-plus"></span> Add Any Spell</button>`
+		const btnAddAny = veT`<button class="ve-btn ve-btn-xs ve-btn-default no-print"><span aria-hidden="true" class="glyphicon glyphicon-plus"></span> ${casters.length ? "Add Any Spell" : "Add Spells"}</button>`
 			.vee.onn("click", () => this._parent.pAddSpells());
 
 		wrp.vee.appends(veT`<div class="ve-flex-col">
 			${rows}
-			${!casters.length ? `<div class="ve-charsheet__banner ve-charsheet__banner--info no-print">This character has no spellcasting class. Spells granted by your race, feats, or class features appear here automatically, and you can add others by hand.</div>` : null}
 			${htmlOther}
-			${cntUnassigned ? `<div class="ve-charsheet__banner ve-charsheet__banner--info no-print">${cntUnassigned} spell${cntUnassigned === 1 ? " is" : "s are"} not linked to a class yet. Pick a class next to ${cntUnassigned === 1 ? "it" : "each"} so it counts towards that class' spells known and prepared.</div>` : null}
-			<div class="ve-flex-v-center ve-mb-2 no-print">${btnAddAny}${casters.some(it => it.preparedCount != null) ? `<span class="ve-small ve-muted ve-ml-2">Click a spell's circle to prepare it. Granted spells (e.g. domain spells) are always prepared.</span>` : null}</div>
+			${cntUnassigned ? `<div class="ve-charsheet__banner no-print">Choose a class for ${cntUnassigned === 1 ? "the unlinked spell" : `${cntUnassigned} unlinked spells`} to update class totals.</div>` : null}
+			<div class="ve-charsheet__controls ve-mb-2 no-print">
+				${btnAddAny}
+				${casters.some(it => it.preparedCount != null) ? `<span class="ve-small ve-muted">Click a spell's circle to prepare it.</span>` : null}
+				${!casters.length && !spells.length ? `<span class="ve-small ve-muted">Spells granted by character features appear here automatically.</span>` : null}
+			</div>
 		</div>`);
 	}
 
@@ -119,7 +122,9 @@ export class CharSheetUiSpells {
 			if (level > Math.max(maxSpellLevel, 1) && !spellsAtLevel.length) continue;
 
 			const isArcanum = !!mysticArcanum?.includes(level);
-			wrp.vee.appends(this._render_level({level, spellsAtLevel, slotCount, isPactLevel, pact, isArcanum, isAnyPreparer, casters}));
+			const ele = this._render_level({level, spellsAtLevel, slotCount, isPactLevel, pact, isArcanum, isAnyPreparer, casters});
+			if (!casters.length && !spellsAtLevel.length) ele.vee.addClass("ve-charsheet__print-only");
+			wrp.vee.appends(ele);
 		}
 	}
 
@@ -128,7 +133,7 @@ export class CharSheetUiSpells {
 		if (sp.isGranted || casters.length < 2) return null;
 
 		const sel = veT`<select class="ve-form-control ve-input-xs ve-charsheet__sel-spell-class no-print" title="The class this spell was learned by"></select>`;
-		sel.vee.appends(veT`<option value="">(class?)</option>`);
+		sel.vee.appends(veT`<option value="">Choose class</option>`);
 		casters.forEach(caster => sel.vee.appends(veT`<option value="${caster.classId.qq()}">${caster.name.qq()}</option>`));
 		sel.value = sp.classId || "";
 		if (!sp.classId) sel.classList.add("ve-charsheet__sel-spell-class--unset");
@@ -142,7 +147,7 @@ export class CharSheetUiSpells {
 		const bubblesSlots = [...new Array(slotCount)].map((_, i) => CharSheetUiUtil.getBubble({
 			isActive: i < spent,
 			clazz: "ve-clickable",
-			title: "Expended spell slot (click to toggle)",
+			title: `Level ${level} slot ${i + 1} (click to ${i < spent ? "restore" : "spend"})`,
 		})
 			.vee.onn("click", () => this._parent.setSpellSlotsSpent(level, i < spent ? i : i + 1)));
 
@@ -177,13 +182,14 @@ export class CharSheetUiSpells {
 				: CharSheetUiUtil.getBubble({
 					isActive: sp.isPrepared,
 					clazz: isPrepareable ? "ve-clickable" : "ve-charsheet__bubble--locked",
-					title: isPrepareable ? "Prepared (click to toggle)" : "Always prepared",
+					title: isPrepareable ? `Prepare ${sp.name}` : `${sp.name} is always prepared`,
 				});
+			if (bubble && !isPrepareable) bubble.disabled = true;
 			if (bubble && isPrepareable) bubble.vee.onn("click", () => this._parent.toggleSpellPrepared(sp.id));
 
 			const btnRemove = sp.isGranted
 				? null
-				: veT`<button class="ve-btn ve-btn-xxs ve-btn-danger no-print ve-ml-auto" title="Remove"><span class="glyphicon glyphicon-trash"></span></button>`
+				: CharSheetUiUtil.getBtnRemove(`Remove ${sp.name}`)
 					.vee.onn("click", () => this._parent.removeSpell(sp.id));
 
 			const selClass = this._getSelSpellClass({sp, casters});
@@ -204,11 +210,11 @@ export class CharSheetUiSpells {
 
 		return veT`<div class="ve-charsheet__box ve-charsheet__spell-level">
 			<div class="ve-charsheet__spell-level-head">
-				<div class="ve-charsheet__spell-level-num">${level}</div>
+				<div class="ve-charsheet__spell-level-num ${level === 0 ? "ve-charsheet__print-only" : ""}"><span class="no-print">Level </span>${level}</div>
 				${level === 0
 		? `<div class="ve-charsheet__spell-level-title">Cantrips</div>`
 		: veT`<div class="ve-flex-col ve-w-100">
-					${slotCount ? veT`<div class="ve-flex-v-center ve-charsheet__spell-slots"><span class="ve-small ve-mr-1">Slots ${slotCount}</span>${bubblesSlots}</div>` : null}
+					${slotCount ? veT`<div class="ve-flex-v-center ve-charsheet__spell-slots"><span class="ve-small ve-mr-1">${slotCount} slot${slotCount === 1 ? "" : "s"}</span>${bubblesSlots}</div>` : null}
 					${elePact}
 					${eleArcanum}
 					${!slotCount && !elePact && !eleArcanum && pact && level < pact.level ? `<div class="ve-small ve-muted" title="Pact Magic slots are always cast at their own level">Cast with Pact slots (${Parser.getOrdinalForm(pact.level)} level)</div>` : null}
