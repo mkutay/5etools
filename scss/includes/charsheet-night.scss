@@ -1,0 +1,27 @@
+@use "../vars/vars-night";
+
+@layer vetools {
+	.ve-night-mode .ve-charsheet__wrp-ui {
+		--charsheet-border: #{vars-night.$rgb-font--night};
+		--charsheet-bg: #{vars-night.$rgb-bg--night};
+		--charsheet-bg-gray: #{vars-night.$rgb-bg--alt-night};
+		--charsheet-label: #{vars-night.$rgb-font--night};
+		--charsheet-line: #{vars-night.$rgb-border-grey--night};
+		--charsheet-success: #4d7cff;
+		--charsheet-failure: #ff4d5e;
+		--charsheet-pending-bg: #4a3b16;
+		--charsheet-pending-border: #{vars-night.$rgb-alert-warning-orange--night};
+		--charsheet-warning: #ff7b72;
+		--charsheet-ok: #5cb85c;
+		--charsheet-accent: #{vars-night.$rgb-name-red--night};
+
+		.ve-charsheet__banner,
+		.ve-charsheet__slot--pending {
+			color: vars-night.$rgb-font--night;
+		}
+
+		.ve-charsheet__rollable {
+			color: vars-night.$rgb-link-blue--night;
+		}
+	}
+}

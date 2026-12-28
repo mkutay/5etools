@@ -385,6 +385,34 @@ class _PageGeneratorStatgen extends PageGeneratorGeneric {
 	];
 }
 
+class _PageGeneratorCharsheet extends PageGeneratorGeneric {
+	_filename = "page/template-page-charsheet.hbs";
+	_page = "charsheet.html";
+
+	_pageTitle = "Character Sheet";
+	_navbarDescription = "Build a character, then play from an automatic character sheet.";
+
+	_isFontAwesome = true;
+	_stylesheets = [
+		"charsheet",
+	];
+
+	_scriptsUtilsAdditional = [
+		"filter-common.js",
+		"filter-races.js",
+		"filter-backgrounds.js",
+		"filter-feats.js",
+		"filter-classes.js",
+		"filter-spells.js",
+		"filter-items.js",
+		"filter-optionalfeatures.js",
+	];
+
+	_scriptsModules = [
+		"charsheet.js",
+	];
+}
+
 export const PAGE_GENERATORS = 	[
 	...PAGE_GENERATORS_LISTPAGE,
 	...PAGE_GENERATORS_REDIRECT,
@@ -396,6 +424,7 @@ export const PAGE_GENERATORS = 	[
 	new _PageGeneratorMaps(),
 	new _PageGeneratorDmscreen(),
 	new _PageGeneratorBlocklist(),
+	new _PageGeneratorCharsheet(),
 	new _PageGeneratorChangelog(),
 	new _PageGeneratorConverter(),
 	new _PageGeneratorCrcalculator(),
