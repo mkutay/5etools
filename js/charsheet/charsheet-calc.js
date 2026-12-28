@@ -200,8 +200,9 @@ class _CharSheetDerivedBuilder {
 		const skills = this._getSkills(ctx);
 		const ac = this._getAc(ctx);
 		const hp = this._getHp(ctx);
-		const spellcasting = this._getSpellcasting(ctx);
-		const spells = this._getSpells();
+		const spellcastingBase = this._getSpellcasting(ctx);
+		const spells = this._getSpells({spellcasting: spellcastingBase});
+		const spellcasting = this._getSpellcastingWithCounts({spellcasting: spellcastingBase, spells});
 
 		return {
 			totalLevel: this._totalLevel,
@@ -332,10 +333,10 @@ class _CharSheetDerivedBuilder {
 		if (meta.ability && meta.spells.length) this._spellcastingAbilitiesGranted.push({ability: meta.ability, sourceLabel});
 	}
 
-	_addFeature ({name, tag = null, entry = null, sourceLabel, level = null, isSub = false}) {
+	_addFeature ({name, tag = null, entry = null, sourceLabel, level = null, isSub = false, classId = null}) {
 		if (!name) return;
 		this._featureNames.add(name.toLowerCase());
-		this._features.push({name, tag, entry, sourceLabel, level, isSub});
+		this._features.push({name, tag, entry, sourceLabel, level, isSub, classId});
 	}
 
 	_hasFeature (name) { return this._featureNames.has(name.toLowerCase()); }
@@ -467,6 +468,8 @@ class _CharSheetDerivedBuilder {
 				if (featureLevel > level) return;
 
 				if (feature.gainSubclassFeature) return; // Placeholder; the subclass features themselves are listed below
+				// Optional/variant features from books not enabled for this character, e.g. TCE's "Martial Versatility"
+				if (!this._isFeatureSourceAllowed({feature, parentSource: cls.source})) return;
 
 				if (/^ability score improvement$/i.test(feature.name)) {
 					this._addAsiSlot({meta, featureLevel});
@@ -478,6 +481,7 @@ class _CharSheetDerivedBuilder {
 					tag: `{@classFeature ${DataUtil.class.packUidClassFeature(feature, {isMaintainCase: true})}}`,
 					sourceLabel: `${cls.name} ${featureLevel}`,
 					level: featureLevel,
+					classId: meta.id,
 				});
 			});
 		});
@@ -511,6 +515,7 @@ class _CharSheetDerivedBuilder {
 			[featuresAtLevel].flat().forEach(feature => {
 				if (!feature || typeof feature !== "object") return;
 				if ((feature.level || 1) > level) return;
+				if (!this._isFeatureSourceAllowed({feature, parentSource: subclass.source})) return;
 
 				this._addFeature({
 					name: feature._displayName || feature.name,
@@ -524,6 +529,7 @@ class _CharSheetDerivedBuilder {
 					.filter(ent => ent && typeof ent === "object" && ent.name && ent.className && ent.level != null)
 					.forEach(ent => {
 						if (ent.level > level) return;
+						if (!this._isFeatureSourceAllowed({feature: ent, parentSource: subclass.source})) return;
 						this._addFeature({
 							name: ent.name,
 							tag: `{@subclassFeature ${DataUtil.class.packUidSubclassFeature(ent, {isMaintainCase: true})}}`,
@@ -538,6 +544,15 @@ class _CharSheetDerivedBuilder {
 		this._addOptionalFeatureSlots({optionalfeatureProgression: subclass.optionalfeatureProgression, level, keyBase: `${keyBase}|subclass`, sourceLabel});
 
 		this._addAdditionalSpells({additionalSpells: subclass.additionalSpells, keyBase: `${keyBase}|subclass`, sourceLabel, level});
+	}
+
+	/** Features from the class' own book are always included; others only if their book is enabled. */
+	_isFeatureSourceAllowed ({feature, parentSource}) {
+		const sources = this._state.sources;
+		if (!sources?.length || !feature.source) return true;
+		const source = feature.source.toLowerCase();
+		if (source === `${parentSource}`.toLowerCase()) return true;
+		return sources.some(it => it.toLowerCase() === source);
 	}
 
 	_addAsiSlot ({meta, featureLevel}) {
@@ -1124,6 +1139,8 @@ class _CharSheetDerivedBuilder {
 				spellsKnown: src.spellsKnownProgression?.[level - 1] ?? src.spellsKnownProgressionFixed?.slice(0, level).sum() ?? null,
 				preparedCount: CharSheetCalc.getPreparedSpellCount({formula: src.preparedSpells, level, abilityMods}),
 				isPact: casterProgression === CharSheetConsts.CASTER_PROGRESSION_PACT,
+				// Each class learns spells as if single-classed (PHB p. 164), so use the class' own highest spell level
+				maxSpellLevel: Math.max(this._getCasterMaxSpellLevel({cls, src, level, casterProgression}), ...this._getMysticArcanumLevels({classId: meta.id})),
 				src,
 			});
 		});
@@ -1157,9 +1174,12 @@ class _CharSheetDerivedBuilder {
 			.map(it => ({...it, saveDc: 8 + pb + abilityMods[it.ability] + itemSpellDc, attackBonus: pb + abilityMods[it.ability] + itemSpellAttack}))
 			.filter((it, i, arr) => arr.findIndex(other => other.ability === it.ability) === i);
 
+		const mysticArcanum = pactCasters.length ? this._getMysticArcanumLevels({classId: pactCasters[0].classId}) : [];
+
 		const maxSpellLevel = Math.max(
 			slots.findLastIndex(it => it > 0) + 1,
 			pact?.level || 0,
+			...mysticArcanum,
 		);
 
 		return {
@@ -1167,11 +1187,57 @@ class _CharSheetDerivedBuilder {
 			otherAbilities,
 			slots,
 			pact,
+			mysticArcanum,
 			maxSpellLevel,
 		};
 	}
 
-	_getSpells () {
+	/** A warlock's "Mystic Arcanum": one spell each of 6th-9th level, cast once per long rest without a slot. */
+	_getMysticArcanumLevels ({classId}) {
+		return this._features
+			.filter(it => it.classId === classId)
+			.map(it => /^mystic arcanum \((\d)(?:st|nd|rd|th) level\)$/i.exec(it.name)?.[1])
+			.filter(Boolean)
+			.map(Number);
+	}
+
+	_getCasterMaxSpellLevel ({cls, src, level, casterProgression}) {
+		if (casterProgression === CharSheetConsts.CASTER_PROGRESSION_PACT) return CharSheetCalc.getPactSlots({cls, level})?.level || 0;
+		const slots = CharSheetCalc.getClassTableSpellSlots({clsOrSc: src, level})
+			|| CharSheetCalc.getSpellSlotsForCasterLevel(CharSheetCalc.getCasterLevelContribution({casterProgression, level}));
+		return slots.findLastIndex(it => it > 0) + 1;
+	}
+
+	/**
+	 * The spellcasting class a spell on the sheet belongs to.
+	 * Spells added without a class (or from before classes were tracked) belong to the only spellcasting class, if
+	 * there is exactly one.
+	 */
+	_getSpellCaster ({spellState, casters}) {
+		if (spellState.classId) {
+			const caster = casters.find(it => it.classId === spellState.classId);
+			if (caster) return caster;
+		}
+		return casters.length === 1 ? casters[0] : null;
+	}
+
+	/** Per-class counts of the spells on the sheet, to compare against cantrips/spells known and prepared. */
+	_getSpellcastingWithCounts ({spellcasting, spells}) {
+		return {
+			...spellcasting,
+			casters: spellcasting.casters.map(caster => {
+				const own = spells.filter(it => !it.isGranted && it.classId === caster.classId);
+				return {
+					...caster,
+					cntCantrips: own.filter(it => it.level === 0).length,
+					cntLeveled: own.filter(it => it.level > 0).length,
+					cntPrepared: own.filter(it => it.level > 0 && it.isPrepared).length,
+				};
+			}),
+		};
+	}
+
+	_getSpells ({spellcasting}) {
 		const out = [];
 
 		// Granted spells first, e.g. a cleric's domain spells, or a tiefling's racial spells
@@ -1184,7 +1250,11 @@ class _CharSheetDerivedBuilder {
 				name: spell.name,
 				source: spell.source,
 				level: spell.level,
+				classId: null,
+				className: null,
+				ability: granted.ability || null,
 				isGranted: true,
+				isAlwaysPrepared: true,
 				isPrepared: true,
 				grantLabel: [granted.sourceLabel, granted.recharge, granted.castAtLevel ? `cast at ${Parser.getOrdinalForm(granted.castAtLevel)} level` : null].filter(Boolean).join("; "),
 				isRitual: !!spell.meta?.ritual,
@@ -1195,13 +1265,19 @@ class _CharSheetDerivedBuilder {
 		(this._state.spells || []).forEach(spellState => {
 			const spell = this._data.getSpell(spellState);
 			if (!spell) return;
+			const caster = this._getSpellCaster({spellState, casters: spellcasting.casters});
+			// Spells of classes which know (rather than prepare) their spells are always ready to cast
+			const isAlwaysPrepared = spell.level === 0 || (caster != null && caster.preparedCount == null);
 			out.push({
 				id: spellState.id,
 				name: spell.name,
 				source: spell.source,
 				level: spell.level,
+				classId: caster?.classId ?? null,
+				className: caster?.name ?? null,
 				isGranted: false,
-				isPrepared: spell.level === 0 ? true : !!spellState.isPrepared,
+				isAlwaysPrepared,
+				isPrepared: isAlwaysPrepared || !!spellState.isPrepared,
 				isRitual: !!spell.meta?.ritual,
 				isConcentration: !!spell.duration?.some(it => it.concentration),
 			});
@@ -1292,11 +1368,17 @@ class _CharSheetDerivedBuilder {
 		}
 
 		// Damaging cantrips, scaled by character level
-		const spellAttack = spellcasting.casters[0]?.attackBonus ?? spellcasting.otherAbilities[0]?.attackBonus;
-		const spellDc = spellcasting.casters[0]?.saveDc ?? spellcasting.otherAbilities[0]?.saveDc;
+		// Use the class the cantrip was learned by, or the ability a race/feat grants it with
+		const getCastingMeta = ({classId, ability}) => (classId && spellcasting.casters.find(it => it.classId === classId))
+			|| (ability && (spellcasting.casters.find(it => it.ability === ability) || spellcasting.otherAbilities.find(it => it.ability === ability)))
+			|| spellcasting.casters[0]
+			|| spellcasting.otherAbilities[0];
 		spells
 			.filter(it => it.level === 0)
-			.forEach(({name, source}) => {
+			.forEach(({name, source, classId, ability}) => {
+				const castingMeta = getCastingMeta({classId, ability});
+				const spellAttack = castingMeta?.attackBonus ?? null;
+				const spellDc = castingMeta?.saveDc ?? null;
 				const spell = this._data.getSpell({name, source});
 				if (!spell) return;
 				const scaled = CharSheetCalc.getScaledCantripDice({spell, characterLevel: this._totalLevel});
@@ -1309,7 +1391,7 @@ class _CharSheetDerivedBuilder {
 					source: spell.source,
 					isSpell: true,
 					attackBonus: isAttack ? spellAttack : null,
-					saveText: !isAttack && save ? `DC ${spellDc} ${save.slice(0, 3).toUpperCase()}` : null,
+					saveText: !isAttack && save ? `DC ${spellDc ?? "\u2014"} ${save.slice(0, 3).toUpperCase()}` : null,
 					damage: scaled.dice,
 					damageType: (spell.damageInflict || []).join("/") || scaled.label || null,
 				});

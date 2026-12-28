@@ -370,6 +370,19 @@ export class CharSheetChoiceUtil {
 		if (!set) return out;
 
 		if (typeof set.ability === "string") out.ability = set.ability;
+		else if (set.ability?.choose?.length) {
+			// e.g. "Intelligence, Wisdom, or Charisma is your spellcasting ability for these spells (choose when you select this race)"
+			const key = `${keyBase}|spellAbility`;
+			out.slots.push({
+				key,
+				type: CharSheetConsts.CHOICE_TYPE_SPELLCASTING_ABILITY,
+				count: 1,
+				from: [...set.ability.choose],
+				options: set.ability.choose.map(ab => ({value: ab, name: Parser.attAbvToFull(ab)})),
+				sourceLabel,
+			});
+			out.ability = choices?.[key]?.[0] || null;
+		}
 
 		let ixSlot = 0;
 		["known", "prepared", "innate"].forEach(prop => {

@@ -20,6 +20,7 @@ export class CharSheetUiBuild {
 		[CharSheetConsts.CHOICE_TYPE_ARMOR]: ["armor proficiency", "armor proficiencies"],
 		[CharSheetConsts.CHOICE_TYPE_FEAT]: ["feat", "feats"],
 		[CharSheetConsts.CHOICE_TYPE_SPELL]: ["spell", "spells"],
+		[CharSheetConsts.CHOICE_TYPE_SPELLCASTING_ABILITY]: ["spellcasting ability", "spellcasting abilities"],
 	};
 
 	static _GROUP_RACE = "race";
@@ -667,7 +668,10 @@ export class CharSheetUiBuild {
 
 	/** Choices which must be cleared when a slot's value changes, as they depend on it. */
 	_getSlotPrunePrefixes (slot) {
-		if (slot.type === CharSheetConsts.CHOICE_TYPE_SPELL_SET) return [`${slot.key.replace(/\|spellSet$/, "")}|spell|`];
+		if (slot.type === CharSheetConsts.CHOICE_TYPE_SPELL_SET) {
+			const keyBase = slot.key.replace(/\|spellSet$/, "");
+			return [`${keyBase}|spell|`, `${keyBase}|spellAbility`];
+		}
 		return [];
 	}
 
