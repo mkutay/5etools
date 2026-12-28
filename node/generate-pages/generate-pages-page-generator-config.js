@@ -390,7 +390,7 @@ class _PageGeneratorCharsheet extends PageGeneratorGeneric {
 	_page = "charsheet.html";
 
 	_pageTitle = "Character Sheet";
-	_navbarDescription = "Build a character, then play from an automatic character sheet.";
+	_navbarDescription = "Build a character and track your stats as you play.";
 
 	_isFontAwesome = true;
 	_stylesheets = [
