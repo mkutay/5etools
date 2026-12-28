@@ -1,0 +1,197 @@
+import {CharSheetConsts} from "./charsheet/charsheet-consts.js";
+import {CharSheetData} from "./charsheet/charsheet-data.js";
+import {CharSheetUi} from "./charsheet/charsheet-ui.js";
+
+/**
+ * The character sheet page. Handles the list of saved characters (stored in the browser), switching between them,
+ *   and importing/exporting/printing; the sheet itself is `CharSheetUi`.
+ */
+class CharSheetPage {
+	constructor () {
+		this._data = null;
+		this._ui = null;
+
+		this._characters = []; // `[{id, state}]`
+		this._activeId = null;
+
+		this._selCharacter = null;
+	}
+
+	async pInit () {
+		await Promise.all([
+			PrereleaseUtil.pInit(),
+			BrewUtil2.pInit(),
+		]);
+		await ExcludeUtil.pInitialise();
+
+		this._data = new CharSheetData();
+		await this._data.pInit();
+
+		this._ui = new CharSheetUi({data: this._data});
+
+		await this._pLoadCharacters();
+		this._ui.setStateFrom(this._getActiveCharacter());
+
+		const pSaveThrottled = MiscUtil.throttle(this._pDoSave.bind(this), 250);
+		this._ui.addHookAll("state", () => {
+			this._doSyncActiveCharacter();
+			pSaveThrottled();
+		});
+
+		const wrp = veEs(`#charsheet-main`);
+		wrp.vee.empty();
+		veT`<div class="ve-flex-col ve-w-100">
+			${this._render_toolbar()}
+			<div class="ve-charsheet__wrp-ui"></div>
+		</div>`.vee.appendTo(wrp);
+		this._ui.render(wrp.vee.find(".ve-charsheet__wrp-ui"));
+
+		window.addEventListener("beforeunload", () => this._pDoSave());
+
+		window.dispatchEvent(new Event("toolsLoaded"));
+	}
+
+	/* -------------------------------------------- */
+
+	// region Storage
+
+	async _pLoadCharacters () {
+		const characters = await StorageUtil.pGetForPage(CharSheetConsts.STORAGE_KEY_CHARACTERS);
+		this._characters = (characters || []).filter(it => it?.id && it.state);
+		if (!this._characters.length) this._characters.push(this._getNewCharacter());
+
+		const activeId = await StorageUtil.pGetForPage(CharSheetConsts.STORAGE_KEY_ACTIVE_ID);
+		this._activeId = this._characters.some(it => it.id === activeId) ? activeId : this._characters[0].id;
+	}
+
+	async _pDoSave () {
+		this._doSyncActiveCharacter();
+		await StorageUtil.pSetForPage(CharSheetConsts.STORAGE_KEY_CHARACTERS, this._characters);
+		await StorageUtil.pSetForPage(CharSheetConsts.STORAGE_KEY_ACTIVE_ID, this._activeId);
+	}
+
+	_getNewCharacter () {
+		return {id: CryptUtil.uid(), ...this._ui.getDefaultSaveableState()};
+	}
+
+	_getActiveCharacter () { return this._characters.find(it => it.id === this._activeId); }
+
+	_doSyncActiveCharacter () {
+		const character = this._getActiveCharacter();
+		if (!character) return;
+		character.state = this._ui.getSaveableState().state;
+		this._doUpdateCharacterSelect();
+	}
+
+	_doSetActiveCharacter (id) {
+		this._doSyncActiveCharacter();
+		this._activeId = id;
+		this._ui.setStateFrom(this._getActiveCharacter(), true);
+		this._ui.setActiveTabDefault();
+		this._doUpdateCharacterSelect();
+		this._pDoSave().then(null);
+	}
+
+	// endregion
+
+	/* -------------------------------------------- */
+
+	// region Toolbar
+
+	static _getCharacterDisplayName (character, ix) {
+		const name = character.state?.name?.trim() || `Unnamed Character ${ix + 1}`;
+		const classes = (character.state?.classes || []).map(it => `${it.name} ${it.level}`).join("/");
+		return classes ? `${name} (${classes})` : name;
+	}
+
+	_doUpdateCharacterSelect () {
+		if (!this._selCharacter) return;
+		const html = this._characters
+			.map((it, ix) => `<option value="${it.id.qq()}">${this.constructor._getCharacterDisplayName(it, ix).qq()}</option>`)
+			.join("");
+		if (this._selCharacter.innerHTML !== html) this._selCharacter.innerHTML = html;
+		this._selCharacter.value = this._activeId;
+	}
+
+	_render_toolbar () {
+		this._selCharacter = veE({tag: "select", clazz: "ve-form-control ve-input-xs ve-charsheet__sel-character", title: "Switch character"});
+		this._selCharacter.addEventListener("change", () => this._doSetActiveCharacter(this._selCharacter.value));
+		this._doUpdateCharacterSelect();
+
+		const getBtn = ({icon, title, text = "", type = "default", fn}) => veT`<button class="ve-btn ve-btn-xs ve-btn-${type}" title="${title.qq()}"><span class="glyphicon ${icon}"></span>${text ? ` ${text}` : ""}</button>`
+			.vee.onn("click", evt => fn(evt));
+
+		const btnNew = getBtn({icon: "glyphicon-plus", title: "New character", text: "New", fn: () => this._pDoNew()});
+		const btnDuplicate = getBtn({icon: "glyphicon-duplicate", title: "Duplicate this character", fn: () => this._pDoDuplicate()});
+		const btnDelete = getBtn({icon: "glyphicon-trash", title: "Delete this character", type: "danger", fn: () => this._pDoDelete()});
+		const btnImport = getBtn({icon: "glyphicon-upload", title: "Load a character from a file", fn: () => this._pDoImport()});
+		const btnExport = getBtn({icon: "glyphicon-download", title: "Save this character to a file", fn: () => this._doExport()});
+		const btnPrint = getBtn({icon: "glyphicon-print", title: "Print the character sheet (or save it as a PDF)", text: "Print", fn: () => window.print()});
+
+		return veT`<div class="ve-charsheet__toolbar no-print">
+			<label class="ve-flex-v-center ve-mr-2"><span class="ve-mr-1 ve-bold">Character:</span>${this._selCharacter}</label>
+			<div class="ve-btn-group ve-mr-2">${btnNew}${btnDuplicate}${btnDelete}</div>
+			<div class="ve-btn-group ve-mr-2">${btnImport}${btnExport}</div>
+			${btnPrint}
+			<span class="ve-ml-auto ve-small ve-muted">Characters are saved in this browser automatically.</span>
+		</div>`;
+	}
+
+	async _pDoNew () {
+		const character = this._getNewCharacter();
+		this._characters.push(character);
+		this._doSetActiveCharacter(character.id);
+	}
+
+	async _pDoDuplicate () {
+		this._doSyncActiveCharacter();
+		const active = this._getActiveCharacter();
+		const character = {id: CryptUtil.uid(), state: MiscUtil.copyFast(active.state)};
+		character.state.name = `${active.state.name || "Unnamed Character"} (Copy)`;
+		this._characters.push(character);
+		this._doSetActiveCharacter(character.id);
+	}
+
+	async _pDoDelete () {
+		const active = this._getActiveCharacter();
+		if (!await InputUiUtil.pGetUserBoolean({
+			title: "Delete Character",
+			htmlDescription: `Delete "${(active.state.name || "Unnamed Character").qq()}"? This cannot be undone. (Use the download button first to keep a copy.)`,
+			textYes: "Delete",
+			textNo: "Cancel",
+		})) return;
+
+		this._characters = this._characters.filter(it => it.id !== active.id);
+		if (!this._characters.length) this._characters.push(this._getNewCharacter());
+		this._activeId = this._characters[0].id;
+		this._ui.setStateFrom(this._getActiveCharacter(), true);
+		this._ui.setActiveTabDefault();
+		this._doUpdateCharacterSelect();
+		await this._pDoSave();
+	}
+
+	async _pDoImport () {
+		const {jsons, errors} = await InputUiUtil.pGetUserUploadJson({expectedFileTypes: [CharSheetConsts.FILE_TYPE]});
+		DataUtil.doHandleFileLoadErrorsGeneric(errors);
+		if (!jsons?.length) return;
+
+		const imported = jsons
+			.filter(json => json?.state)
+			.map(json => ({id: CryptUtil.uid(), state: json.state}));
+		if (!imported.length) return JqueryUtil.doToast({type: "warning", content: "No characters found in that file."});
+
+		this._characters.push(...imported);
+		this._doSetActiveCharacter(imported.last().id);
+		JqueryUtil.doToast({type: "success", content: `Loaded ${imported.length === 1 ? "1 character" : `${imported.length} characters`}.`});
+	}
+
+	_doExport () {
+		const name = (this._ui.getCharacterName() || "character").trim().replace(/[^\w-]+/g, "-").toLowerCase();
+		DataUtil.userDownload(`charsheet-${name}`, this._ui.getSaveableState(), {fileType: CharSheetConsts.FILE_TYPE});
+	}
+
+	// endregion
+}
+
+const charSheetPage = new CharSheetPage();
+window.addEventListener("load", () => charSheetPage.pInit());

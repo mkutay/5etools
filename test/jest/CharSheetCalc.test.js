@@ -1,0 +1,323 @@
+import "../../js/parser.js";
+import "../../js/utils.js";
+import "../../js/render.js";
+import "../../js/utils-config.js";
+import "../../js/utils-ui.js";
+import {CharSheetCalc} from "../../js/charsheet/charsheet-calc.js";
+import {CharSheetChoiceUtil} from "../../js/charsheet/charsheet-choices.js";
+import {CharSheetConsts} from "../../js/charsheet/charsheet-consts.js";
+
+/* -------------------------------------------- */
+
+// A minimal stand-in for `CharSheetData`, with just enough content for the tests
+
+const RACE_ELF_HIGH = {
+	name: "Elf (High)",
+	source: "PHB",
+	size: ["M"],
+	speed: 30,
+	darkvision: 60,
+	ability: [{dex: 2, int: 1}],
+	skillProficiencies: [{perception: true}],
+	languageProficiencies: [{common: true, elvish: true, anyStandard: 1}],
+	weaponProficiencies: [{"longsword|phb": true, "shortbow|phb": true}],
+	entries: [
+		{type: "entries", name: "Age", entries: ["..."]},
+		{type: "entries", name: "Keen Senses", entries: ["..."]},
+	],
+};
+
+const RACE_HALF_ELF = {
+	name: "Half-Elf",
+	source: "PHB",
+	size: ["M"],
+	speed: 30,
+	ability: [{cha: 2, choose: {from: ["str", "dex", "con", "int", "wis"], count: 2}}],
+	skillProficiencies: [{any: 2}],
+	entries: [],
+};
+
+const getFeature = (name, level, className = "Fighter") => ({name, level, className, classSource: "PHB", source: "PHB"});
+
+const CLS_FIGHTER = {
+	name: "Fighter",
+	source: "PHB",
+	hd: {number: 1, faces: 10},
+	proficiency: ["str", "con"],
+	startingProficiencies: {
+		armor: ["light", "medium", "heavy", "{@item shield|phb|shields}"],
+		weapons: ["simple", "martial"],
+		skills: [{choose: {from: ["acrobatics", "animal handling", "athletics", "history", "insight", "intimidation", "perception", "survival"], count: 2}}],
+	},
+	classFeatures: [
+		[getFeature("Fighting Style", 1), getFeature("Second Wind", 1)],
+		[getFeature("Action Surge", 2)],
+		[{...getFeature("Martial Archetype", 3), gainSubclassFeature: true}],
+		[getFeature("Ability Score Improvement", 4)],
+	],
+	subclassTitle: "Martial Archetype",
+	subclasses: [],
+};
+
+const CLS_WIZARD = {
+	name: "Wizard",
+	source: "PHB",
+	hd: {number: 1, faces: 6},
+	proficiency: ["int", "wis"],
+	spellcastingAbility: "int",
+	casterProgression: "full",
+	preparedSpells: "<$level$> + <$int_mod$>",
+	cantripProgression: [3, 3, 3, 4],
+	startingProficiencies: {weapons: ["daggers"]},
+	multiclassing: {requirements: {int: 13}},
+	classFeatures: [[getFeature("Spellcasting", 1, "Wizard")]],
+	classTableGroups: [
+		{
+			colLabels: ["{@filter 1st|spells|level=1|class=Wizard}"],
+			rowsSpellProgression: [[2], [3], [4, 2], [4, 3]],
+		},
+	],
+	subclasses: [],
+};
+
+const ITEMS = [
+	{name: "Chain Mail", source: "PHB", type: "HA", ac: 16, strength: "13", weight: 55},
+	{name: "Shield", source: "PHB", type: "S", ac: 2, weight: 6},
+	{name: "Longsword", source: "PHB", type: "M", weapon: true, weaponCategory: "martial", dmg1: "1d8", dmg2: "1d10", dmgType: "S", property: ["V"], weight: 3},
+	{name: "Ring of Protection", source: "DMG", type: "RG", reqAttune: true, bonusAc: "+1", bonusSavingThrow: "+1"},
+];
+
+const getKey = (name, source) => `${name}|${source}`.toLowerCase();
+
+const DATA = {
+	_get (arr, ref) {
+		if (typeof ref === "string") {
+			const [name, source] = ref.split("|");
+			ref = {name, source};
+		}
+		return arr.find(it => getKey(it.name, it.source) === getKey(ref.name, ref.source)) || null;
+	},
+	getRace (ref) { return this._get([RACE_ELF_HIGH, RACE_HALF_ELF], ref); },
+	getBackground () { return null; },
+	getFeat () { return null; },
+	getOptionalFeature () { return null; },
+	getClass (ref) { return this._get([CLS_FIGHTER, CLS_WIZARD], ref); },
+	getSubclass () { return null; },
+	getSpell () { return null; },
+	getItem (ref) { return this._get(ITEMS, ref); },
+};
+
+const getState = (overrides = {}) => ({
+	abilityBase: {str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8},
+	classes: [],
+	choices: {},
+	items: [],
+	...overrides,
+});
+
+const getDerived = state => CharSheetCalc.getDerived({state: getState(state), data: DATA});
+
+/* -------------------------------------------- */
+
+describe("CharSheetCalc helpers", () => {
+	it("Should calculate ability modifiers", () => {
+		expect(CharSheetCalc.getAbilityMod(1)).toBe(-5);
+		expect(CharSheetCalc.getAbilityMod(10)).toBe(0);
+		expect(CharSheetCalc.getAbilityMod(11)).toBe(0);
+		expect(CharSheetCalc.getAbilityMod(15)).toBe(2);
+		expect(CharSheetCalc.getAbilityMod(20)).toBe(5);
+	});
+
+	it("Should calculate point buy costs", () => {
+		expect(CharSheetCalc.getPointBuySpent({str: 8, dex: 8, con: 8, int: 8, wis: 8, cha: 8})).toBe(0);
+		expect(CharSheetCalc.getPointBuySpent({str: 15, dex: 15, con: 15, int: 8, wis: 8, cha: 8})).toBe(27);
+	});
+
+	it("Should find the level for an amount of XP", () => {
+		expect(CharSheetCalc.getLevelFromXp(0)).toBe(1);
+		expect(CharSheetCalc.getLevelFromXp(299)).toBe(1);
+		expect(CharSheetCalc.getLevelFromXp(300)).toBe(2);
+		expect(CharSheetCalc.getLevelFromXp(355000)).toBe(20);
+	});
+
+	it("Should evaluate prepared spell formulae", () => {
+		expect(CharSheetCalc.getPreparedSpellCount({formula: "<$level$> + <$wis_mod$>", level: 5, abilityMods: {wis: 3}})).toBe(8);
+		expect(CharSheetCalc.getPreparedSpellCount({formula: "<$level$> / 2 + <$cha_mod$>", level: 5, abilityMods: {cha: 2}})).toBe(4);
+		// Never fewer than one
+		expect(CharSheetCalc.getPreparedSpellCount({formula: "<$level$> + <$int_mod$>", level: 1, abilityMods: {int: -2}})).toBe(1);
+	});
+
+	it("Should calculate caster levels for multiclassing", () => {
+		expect(CharSheetCalc.getCasterLevelContribution({casterProgression: "full", level: 5})).toBe(5);
+		expect(CharSheetCalc.getCasterLevelContribution({casterProgression: "1/2", level: 5})).toBe(2);
+		expect(CharSheetCalc.getCasterLevelContribution({casterProgression: "1/3", level: 5})).toBe(1);
+		expect(CharSheetCalc.getCasterLevelContribution({casterProgression: "artificer", level: 5})).toBe(3);
+		expect(CharSheetCalc.getCasterLevelContribution({casterProgression: "pact", level: 5})).toBe(0);
+		expect(CharSheetCalc.getSpellSlotsForCasterLevel(7)).toEqual([4, 3, 3, 1, 0, 0, 0, 0, 0]);
+	});
+});
+
+describe("CharSheetChoiceUtil", () => {
+	it("Should split proficiencies into grants and choices", () => {
+		const meta = CharSheetChoiceUtil.getProficiencyMeta({
+			profs: RACE_ELF_HIGH.languageProficiencies,
+			type: CharSheetConsts.CHOICE_TYPE_LANGUAGE,
+			keyBase: "race",
+			sourceLabel: "Race",
+		});
+		expect(meta.grants).toEqual(["common", "elvish"]);
+		expect(meta.slots.length).toBe(1);
+		expect(meta.slots[0].count).toBe(1);
+		expect(meta.slots[0].from).toContain("dwarvish");
+	});
+
+	it("Should merge alternatives into a single choice", () => {
+		const meta = CharSheetChoiceUtil.getProficiencyMeta({
+			profs: [{anyArtisansTool: 1}, {anyMusicalInstrument: 1}],
+			type: CharSheetConsts.CHOICE_TYPE_TOOL,
+			keyBase: "class",
+			sourceLabel: "Class",
+		});
+		expect(meta.grants).toEqual([]);
+		expect(meta.slots.length).toBe(1);
+		expect(meta.slots[0].from).toContain("smith's tools");
+		expect(meta.slots[0].from).toContain("lute");
+	});
+
+	it("Should apply weighted ability score picks by position", () => {
+		const slot = {key: "k", count: 2, weights: [2, 1]};
+		expect(CharSheetChoiceUtil.getAbilityBonusesFromSlot(slot, ["str", "dex"])).toEqual({str: 2, dex: 1});
+		// An empty first pick must not shift the second pick's bonus
+		expect(CharSheetChoiceUtil.getAbilityBonusesFromSlot(slot, [null, "dex"])).toEqual({dex: 1});
+	});
+});
+
+describe("CharSheetCalc.getDerived", () => {
+	it("Should build a level 1 high elf fighter", () => {
+		const d = getDerived({
+			race: {name: "Elf (High)", source: "PHB"},
+			classes: [{id: "f", name: "Fighter", source: "PHB", level: 1}],
+			choices: {"class:f|skill|0": ["athletics", "intimidation"]},
+		});
+
+		expect(d.totalLevel).toBe(1);
+		expect(d.pb).toBe(2);
+		expect(d.abilities.dex.total).toBe(16);
+		expect(d.abilities.int.total).toBe(13);
+
+		expect(d.saves.str.isProf).toBe(true);
+		expect(d.saves.str.total).toBe(4);
+		expect(d.saves.dex.isProf).toBe(false);
+
+		expect(d.skills.perception.profLevel).toBe(CharSheetConsts.PROF_FULL); // Keen Senses
+		expect(d.skills.athletics.total).toBe(4);
+		expect(d.passives.perception.total).toBe(12);
+
+		expect(d.hp.max).toBe(11);
+		expect(d.hitDice).toEqual([{faces: 10, total: 1, spent: 0, remaining: 1}]);
+		expect(d.ac.total).toBe(13);
+		expect(d.initiative.total).toBe(3);
+		expect(d.senses).toEqual(["Darkvision 60 ft."]);
+
+		// The race's "any standard language" is still to be chosen
+		expect(d.pendingChoices).toEqual(["race|language|0"]);
+		expect(d.features.map(it => it.name)).toEqual(expect.arrayContaining(["Keen Senses", "Fighting Style", "Second Wind"]));
+		expect(d.features.map(it => it.name)).not.toContain("Age");
+	});
+
+	it("Should apply ability score improvements, capped at 20", () => {
+		const d = getDerived({
+			abilityBase: {str: 19, dex: 10, con: 10, int: 10, wis: 10, cha: 10},
+			classes: [{id: "f", name: "Fighter", source: "PHB", level: 4}],
+			choices: {"asi:f:4|abilities": ["str", "str"]},
+		});
+		expect(d.abilities.str.total).toBe(20);
+		expect(d.hp.max).toBe(10 + 3 * 6);
+		expect(d.choiceSlots.some(it => it.type === CharSheetConsts.CHOICE_TYPE_SUBCLASS)).toBe(true);
+	});
+
+	it("Should apply racial ability score choices", () => {
+		const d = getDerived({
+			race: {name: "Half-Elf", source: "PHB"},
+			choices: {"race|ability|0": ["str", "con"], "race|skill|0": ["stealth", "arcana"]},
+		});
+		expect(d.abilities.cha.total).toBe(10);
+		expect(d.abilities.str.total).toBe(16);
+		expect(d.abilities.con.total).toBe(14);
+		expect(d.skills.stealth.profLevel).toBe(CharSheetConsts.PROF_FULL);
+	});
+
+	it("Should support moving racial bonuses (Tasha's Customizing Your Origin)", () => {
+		const d = getDerived({
+			race: {name: "Elf (High)", source: "PHB"},
+			isTashasOrigin: true,
+			choices: {"race|ability|tashas": ["str", "con"]},
+		});
+		expect(d.abilities.str.total).toBe(17);
+		expect(d.abilities.con.total).toBe(14);
+		expect(d.abilities.dex.total).toBe(14);
+	});
+
+	it("Should calculate armor class, attacks, and carrying weight from equipment", () => {
+		const d = getDerived({
+			race: {name: "Elf (High)", source: "PHB"},
+			classes: [{id: "f", name: "Fighter", source: "PHB", level: 1}],
+			items: [
+				{id: "1", name: "Chain Mail", source: "PHB", quantity: 1, isEquipped: true},
+				{id: "2", name: "Shield", source: "PHB", quantity: 1, isEquipped: true},
+				{id: "3", name: "Longsword", source: "PHB", quantity: 1, isEquipped: true},
+				{id: "4", name: "Ring of Protection", source: "DMG", quantity: 1, isEquipped: true, isAttuned: true},
+			],
+		});
+
+		expect(d.ac.total).toBe(16 + 2 + 1);
+		expect(d.saves.dex.total).toBe(3 + 1);
+
+		const longsword = d.attacks.find(it => it.name === "Longsword");
+		expect(longsword.attackBonus).toBe(2 + 2);
+		expect(longsword.damage).toBe("1d8+2");
+		expect(longsword.damageAlt).toBe("1d10+2");
+
+		expect(d.inventory.weightItems).toBe(64);
+		expect(d.inventory.capacity).toBe(15 * 15);
+		expect(d.inventory.attunedCount).toBe(1);
+		expect(d.inventory.isArmorTooHeavy).toBe(false);
+	});
+
+	it("Should not apply items which need attunement until attuned", () => {
+		const d = getDerived({items: [{id: "4", name: "Ring of Protection", source: "DMG", quantity: 1, isEquipped: true, isAttuned: false}]});
+		expect(d.ac.total).toBe(12);
+	});
+
+	it("Should calculate multiclass spellcasting", () => {
+		const d = getDerived({
+			abilityBase: {str: 10, dex: 10, con: 10, int: 16, wis: 10, cha: 10},
+			classes: [
+				{id: "f", name: "Fighter", source: "PHB", level: 1},
+				{id: "w", name: "Wizard", source: "PHB", level: 3},
+			],
+		});
+		const wizard = d.spellcasting.casters.find(it => it.className === "Wizard");
+		expect(wizard.saveDc).toBe(8 + 2 + 3);
+		expect(wizard.attackBonus).toBe(2 + 3);
+		expect(wizard.preparedCount).toBe(3 + 3);
+		expect(wizard.cantripsKnown).toBe(3);
+		// The only spellcasting class uses its own table
+		expect(d.spellcasting.slots).toEqual([4, 2, 0, 0, 0, 0, 0, 0, 0]);
+		// Saving throw proficiencies only come from the first class
+		expect(d.saves.int.isProf).toBe(false);
+		expect(d.hp.max).toBe(10 + 3 * 4);
+	});
+
+	it("Should respect manual proficiency overrides", () => {
+		const d = getDerived({
+			classes: [{id: "f", name: "Fighter", source: "PHB", level: 1}],
+			saveOverrides: {str: 0},
+			skillOverrides: {stealth: CharSheetConsts.PROF_EXPERTISE},
+		});
+		expect(d.saves.str.isProf).toBe(false);
+		expect(d.saves.str.isProfAuto).toBe(true);
+		expect(d.skills.stealth.total).toBe(2 + 4);
+		expect(d.skills.stealth.profLevelAuto).toBe(CharSheetConsts.PROF_NONE);
+	});
+});

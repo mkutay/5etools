@@ -1,0 +1,739 @@
+import {CharSheetConsts} from "./charsheet-consts.js";
+import {CharSheetUiUtil} from "./charsheet-ui-util.js";
+
+/**
+ * The "Character" page; the first page of the printed character sheet.
+ * Layout after the 5e character sheet by Daryl Buckle (https://github.com/DarylBuckle/dnd-character-sheets, MIT).
+ */
+export class CharSheetUiStats {
+	constructor ({parent}) {
+		this._parent = parent;
+	}
+
+	get _state () { return this._parent._state; }
+	get _derived () { return this._parent._derived; }
+	get _data () { return this._parent._data; }
+
+	_addHookDerived (prop, hk) { this._parent._addHook("derived", prop, hk); }
+	_getRollerName () { return CharSheetUiUtil.getRollerName(this._state); }
+
+	render (wrp) {
+		veT`<div class="ve-charsheet__sheet">
+			${this._render_pendingBanner()}
+			${this._render_header()}
+			<div class="ve-charsheet__cols">
+				<div class="ve-charsheet__col">
+					<div class="ve-charsheet__abilities-and-skills">
+						${this._render_abilities()}
+						<div class="ve-charsheet__col-saves-skills">
+							${this._render_inspirationAndPb()}
+							${this._render_saves()}
+							${this._render_skills()}
+						</div>
+					</div>
+					${this._render_passives()}
+					${this._render_proficiencies()}
+				</div>
+				<div class="ve-charsheet__col">
+					${this._render_combat()}
+					${this._render_attacks()}
+					${this._render_equipment()}
+				</div>
+				<div class="ve-charsheet__col">
+					${this._render_personality()}
+					${this._render_features()}
+				</div>
+			</div>
+		</div>`.vee.appendTo(wrp);
+	}
+
+	/* -------------------------------------------- */
+
+	_render_pendingBanner () {
+		const btnBuild = veT`<button class="ve-btn ve-btn-xs ve-btn-primary ve-ml-2">Open the Build tab</button>`
+			.vee.onn("click", () => this._parent.setActiveTab("build"));
+		const dispText = veT`<span></span>`;
+		const wrp = veT`<div class="ve-charsheet__banner no-print">${dispText}${btnBuild}</div>`;
+
+		const hk = () => {
+			const pending = new Set(this._derived.pendingChoices || []);
+			const cnt = pending.size;
+			const isEmpty = !this._state.classes?.length;
+			const typeNames = [
+				...new Set(
+					(this._derived.choiceSlots || [])
+						.filter(slot => pending.has(slot.key))
+						.map(slot => CharSheetConsts.CHOICE_TYPE_TO_FULL[slot.type])
+						.filter(Boolean),
+				),
+			];
+			dispText.vee.txt(isEmpty
+				? "This character has no class yet. Start by choosing a race, class, and background."
+				: `${cnt} choice${cnt === 1 ? "" : "s"} still to make${typeNames.length ? ` (${typeNames.join(", ").toLowerCase()})` : ""}.`);
+			wrp.vee.toggle(isEmpty || !!cnt);
+		};
+		this._addHookDerived("pendingChoices", hk);
+		this._parent._addHookBase("classes", hk);
+		hk();
+
+		return wrp;
+	}
+
+	/* -------------------------------------------- */
+
+	// region Header
+
+	_render_header () {
+		const iptName = ComponentUiUtil.getIptStr(this._parent, "name", {html: `<input class="ve-form-control ve-charsheet__ipt-name" placeholder="Character Name">`});
+		const iptPlayer = ComponentUiUtil.getIptStr(this._parent, "playerName", {html: `<input class="ve-form-control ve-charsheet__ipt-line">`});
+		const iptAlignment = ComponentUiUtil.getIptStr(this._parent, "alignment", {html: `<input class="ve-form-control ve-charsheet__ipt-line">`, autocomplete: CharSheetConsts.ALIGNMENTS});
+		const iptXp = ComponentUiUtil.getIptInt(this._parent, "xp", 0, {html: `<input class="ve-form-control ve-charsheet__ipt-line">`, min: 0});
+
+		const dispClass = veT`<div class="ve-charsheet__attr-val"></div>`;
+		const dispBackground = veT`<div class="ve-charsheet__attr-val"></div>`;
+		const dispRace = veT`<div class="ve-charsheet__attr-val"></div>`;
+		const dispXpHint = veT`<div class="ve-charsheet__attr-hint no-print"></div>`;
+
+		const getBtnEdit = (title, fn) => CharSheetUiUtil.getBtnIcon({icon: "glyphicon glyphicon-pencil", title, clazz: "ve-btn-default ve-btn-xxs ve-ml-1"})
+			.vee.onn("click", () => fn());
+
+		const hkClass = () => {
+			dispClass.vee.empty().vee.appends(veT`<div class="ve-flex-v-center ve-w-100">
+				<span class="ve-charsheet__attr-text">${this._derived.classSummary ? this._derived.classSummary.qq() : `<span class="ve-muted">\u2014</span>`}</span>
+				${getBtnEdit("Change class/level (Build tab)", () => this._parent.setActiveTab("build"))}
+			</div>`);
+		};
+		this._addHookDerived("classSummary", hkClass);
+		hkClass();
+
+		const getEntityHtml = (prop, tag, getter) => {
+			const ent = this._state[prop] ? getter(this._state[prop]) : null;
+			return ent ? CharSheetUiUtil.getEntityLinkHtml({tag, name: ent.name, source: ent.source}) : `<span class="ve-muted">\u2014</span>`;
+		};
+
+		const hkBackground = () => {
+			dispBackground.vee.empty().vee.appends(veT`<div class="ve-flex-v-center ve-w-100">
+				<span class="ve-charsheet__attr-text">${getEntityHtml("background", "background", ref => this._data.getBackground(ref))}</span>
+				${getBtnEdit("Choose background", () => this._parent.pPickBackground())}
+			</div>`);
+		};
+		this._parent._addHookBase("background", hkBackground);
+		hkBackground();
+
+		const hkRace = () => {
+			dispRace.vee.empty().vee.appends(veT`<div class="ve-flex-v-center ve-w-100">
+				<span class="ve-charsheet__attr-text">${getEntityHtml("race", "race", ref => this._data.getRace(ref))}</span>
+				${getBtnEdit("Choose race", () => this._parent.pPickRace())}
+			</div>`);
+		};
+		this._parent._addHookBase("race", hkRace);
+		hkRace();
+
+		const hkXp = () => {
+			const lvlXp = this._derived.levelFromXp;
+			const lvl = this._derived.totalLevel;
+			const xpNext = Parser.LEVEL_XP_REQUIRED[lvl];
+			if (!this._state.classes?.length) return dispXpHint.vee.txt("");
+			if (lvlXp > lvl) return dispXpHint.vee.html(`<span class="ve-charsheet__text-success">Enough XP for level ${lvlXp}!</span>`);
+			dispXpHint.vee.txt(xpNext != null ? `Level ${lvl + 1} at ${xpNext.toLocaleString()} XP` : "");
+		};
+		this._addHookDerived("levelFromXp", hkXp);
+		this._addHookDerived("totalLevel", hkXp);
+		hkXp();
+
+		const getAttr = (label, ele, eleHint = null) => veT`<div class="ve-charsheet__attr">
+			${ele}
+			<div class="ve-charsheet__attr-label">${label}${eleHint}</div>
+		</div>`;
+
+		return veT`<div class="ve-charsheet__header">
+			<div class="ve-charsheet__header-name">
+				${iptName}
+				<div class="ve-charsheet__attr-label">Character Name</div>
+			</div>
+			<div class="ve-charsheet__header-attrs">
+				${getAttr("Class &amp; Level", dispClass)}
+				${getAttr("Background", dispBackground)}
+				${getAttr("Player Name", iptPlayer)}
+				${getAttr("Race", dispRace)}
+				${getAttr("Alignment", iptAlignment)}
+				${getAttr("Experience Points", iptXp, dispXpHint)}
+			</div>
+		</div>`;
+	}
+
+	// endregion
+
+	/* -------------------------------------------- */
+
+	// region Abilities, saves, skills
+
+	_render_abilities () {
+		const eles = Parser.ABIL_ABVS.map(ab => {
+			const btnMod = veT`<button class="ve-charsheet__ability-mod ve-charsheet__rollable"></button>`
+				.vee.onn("click", evt => CharSheetUiUtil.pRollD20({evt, rollerName: this._getRollerName(), label: `${Parser.attAbvToFull(ab)} Check`, bonus: this._derived.abilities[ab].mod}));
+			const dispScore = veT`<div class="ve-charsheet__ability-score ve-clickable"></div>`
+				.vee.onn("click", () => this._parent.setActiveTab("build"));
+
+			const hk = () => {
+				const meta = this._derived.abilities[ab];
+				btnMod.vee.txt(UiUtil.intToBonus(meta.mod)).vee.attr("title", CharSheetUiUtil.getTitle([`${Parser.attAbvToFull(ab)} check`, CharSheetUiUtil.getRollHint()]));
+				dispScore.vee.txt(meta.total).vee.attr("title", CharSheetUiUtil.getTitle([...meta.breakdown, "", "Click to edit ability scores (Build tab)"]));
+			};
+			this._addHookDerived("abilities", hk);
+			hk();
+
+			return veT`<div class="ve-charsheet__ability">
+				<div class="ve-charsheet__ability-label">${Parser.attAbvToFull(ab)}</div>
+				${btnMod}
+				${dispScore}
+			</div>`;
+		});
+
+		return veT`<div class="ve-charsheet__abilities ve-charsheet__box--gray">${eles}</div>`;
+	}
+
+	_render_inspirationAndPb () {
+		const btnInspiration = veT`<button class="ve-charsheet__statrow-val ve-charsheet__inspiration" title="Click to toggle inspiration"></button>`
+			.vee.onn("click", () => this._state.isInspired = !this._state.isInspired);
+		const hkInspiration = () => btnInspiration.vee.html(this._state.isInspired ? `<span class="glyphicon glyphicon-star"></span>` : "");
+		this._parent._addHookBase("isInspired", hkInspiration);
+		hkInspiration();
+
+		const dispPb = veT`<div class="ve-charsheet__statrow-val"></div>`;
+		const hkPb = () => dispPb.vee.txt(UiUtil.intToBonus(this._derived.pb));
+		this._addHookDerived("pb", hkPb);
+		hkPb();
+
+		return veT`<div class="ve-flex-col">
+			<div class="ve-charsheet__statrow">${btnInspiration}<div class="ve-charsheet__statrow-label">Inspiration</div></div>
+			<div class="ve-charsheet__statrow">${dispPb}<div class="ve-charsheet__statrow-label">Proficiency Bonus</div></div>
+		</div>`;
+	}
+
+	_getProfRow ({label, labelHint = "", fnRoll, fnClickBubble, fnContextBubble}) {
+		const bubble = CharSheetUiUtil.getBubble({clazz: "ve-clickable"})
+			.vee.onn("click", () => fnClickBubble())
+			.vee.onn("contextmenu", evt => {
+				evt.preventDefault();
+				fnContextBubble();
+			});
+		const btnVal = veT`<button class="ve-charsheet__prof-val ve-charsheet__rollable"></button>`
+			.vee.onn("click", evt => fnRoll(evt));
+		const ele = veT`<div class="ve-charsheet__prof-row">
+			${bubble}
+			${btnVal}
+			<div class="ve-charsheet__prof-label">${label}${labelHint ? ` <span class="ve-charsheet__prof-label-hint">(${labelHint})</span>` : ""}</div>
+		</div>`;
+		return {ele, bubble, btnVal};
+	}
+
+	static _BUBBLE_HINT = "Click the circle to change proficiency; right-click to reset it to what your choices give you.";
+
+	_render_saves () {
+		const rows = Parser.ABIL_ABVS.map(ab => {
+			const {ele, bubble, btnVal} = this._getProfRow({
+				label: Parser.attAbvToFull(ab),
+				fnRoll: evt => CharSheetUiUtil.pRollD20({evt, rollerName: this._getRollerName(), label: `${Parser.attAbvToFull(ab)} Save`, bonus: this._derived.saves[ab].total}),
+				fnClickBubble: () => this._parent.toggleSaveProficiency(ab),
+				fnContextBubble: () => this._parent.resetSaveProficiency(ab),
+			});
+			const hk = () => {
+				const meta = this._derived.saves[ab];
+				bubble
+					.vee.toggleClass("ve-charsheet__bubble--active", meta.isProf)
+					.vee.toggleClass("ve-charsheet__bubble--override", meta.isOverride)
+					.vee.attr("title", CharSheetUiUtil.getTitle([meta.isProf ? "Proficient" : "Not proficient", meta.isOverride ? "(set manually)" : null, "", this.constructor._BUBBLE_HINT]));
+				btnVal.vee.txt(UiUtil.intToBonus(meta.total)).vee.attr("title", CharSheetUiUtil.getTitle([...meta.breakdown, "", CharSheetUiUtil.getRollHint()]));
+			};
+			this._addHookDerived("saves", hk);
+			hk();
+			return ele;
+		});
+
+		return CharSheetUiUtil.getBox({label: "Saving Throws", body: veT`<div class="ve-flex-col">${rows}</div>`, clazz: "ve-charsheet__box--list"});
+	}
+
+	_render_skills () {
+		const rows = CharSheetConsts.SKILLS.map(skill => {
+			const ab = Parser.skillToAbilityAbv(skill);
+			const {ele, bubble, btnVal} = this._getProfRow({
+				label: skill.toTitleCase(),
+				labelHint: ab.uppercaseFirst(),
+				fnRoll: evt => CharSheetUiUtil.pRollD20({evt, rollerName: this._getRollerName(), label: skill.toTitleCase(), bonus: this._derived.skills[skill].total}),
+				fnClickBubble: () => this._parent.cycleSkillProficiency(skill),
+				fnContextBubble: () => this._parent.resetSkillProficiency(skill),
+			});
+			const hk = () => {
+				const meta = this._derived.skills[skill];
+				bubble
+					.vee.toggleClass("ve-charsheet__bubble--active", meta.profLevel >= CharSheetConsts.PROF_FULL)
+					.vee.toggleClass("ve-charsheet__bubble--expertise", meta.profLevel === CharSheetConsts.PROF_EXPERTISE)
+					.vee.toggleClass("ve-charsheet__bubble--half", meta.isHalfProf)
+					.vee.toggleClass("ve-charsheet__bubble--override", meta.isOverride)
+					.vee.attr("title", CharSheetUiUtil.getTitle([
+						meta.profLevel === CharSheetConsts.PROF_EXPERTISE ? "Expertise" : meta.profLevel ? "Proficient" : meta.isHalfProf ? "Half proficiency" : "Not proficient",
+						meta.isOverride ? "(set manually)" : null,
+						"",
+						this.constructor._BUBBLE_HINT,
+					]));
+				btnVal.vee.txt(UiUtil.intToBonus(meta.total)).vee.attr("title", CharSheetUiUtil.getTitle([...meta.breakdown, "", CharSheetUiUtil.getRollHint()]));
+			};
+			this._addHookDerived("skills", hk);
+			hk();
+			return ele;
+		});
+
+		return CharSheetUiUtil.getBox({label: "Skills", body: veT`<div class="ve-flex-col">${rows}</div>`, clazz: "ve-charsheet__box--list"});
+	}
+
+	_render_passives () {
+		const getRow = (prop, label) => {
+			const disp = veT`<div class="ve-charsheet__statrow-val ve-help-subtle"></div>`;
+			const hk = () => {
+				const meta = this._derived.passives[prop];
+				disp.vee.txt(meta.total).vee.attr("title", CharSheetUiUtil.getTitle(meta.breakdown));
+			};
+			this._addHookDerived("passives", hk);
+			hk();
+			return veT`<div class="ve-charsheet__statrow ve-charsheet__statrow--wide">${disp}<div class="ve-charsheet__statrow-label">${label}</div></div>`;
+		};
+
+		return veT`<div class="ve-flex-col">
+			${getRow("perception", "Passive Wisdom (Perception)")}
+			${getRow("investigation", "Passive Intelligence (Investigation)")}
+			${getRow("insight", "Passive Wisdom (Insight)")}
+		</div>`;
+	}
+
+	static _ARMOR_TO_NAME = {light: "Light Armor", medium: "Medium Armor", heavy: "Heavy Armor", shield: "Shields"};
+	static _WEAPON_TO_NAME = {simple: "Simple Weapons", martial: "Martial Weapons"};
+
+	_render_proficiencies () {
+		const dispAuto = veT`<div class="ve-charsheet__prof-list"></div>`;
+
+		const hk = () => {
+			const {armor, weapons, tools, languages} = this._derived.proficiencies;
+			const getList = (arr, fnName) => arr.length
+				? arr.map(({value, name, sources}) => `<span class="ve-help-subtle" title="${sources.join("\n").qq()}">${(fnName?.(value) || name).qq()}</span>`).join(", ")
+				: `<span class="ve-muted">\u2014</span>`;
+
+			const {senses, defenses} = this._derived;
+			const lines = [
+				`<div><b>Armor:</b> ${getList(armor, v => this.constructor._ARMOR_TO_NAME[v])}</div>`,
+				`<div><b>Weapons:</b> ${getList(weapons, v => this.constructor._WEAPON_TO_NAME[v])}</div>`,
+				`<div><b>Tools:</b> ${getList(tools)}</div>`,
+				`<div><b>Languages:</b> ${getList(languages)}</div>`,
+				senses.length ? `<div><b>Senses:</b> ${senses.join(", ").qq()}</div>` : null,
+				defenses.resist.length ? `<div><b>Resistances:</b> ${defenses.resist.map(it => it.toTitleCase()).join(", ").qq()}</div>` : null,
+				defenses.immune.length ? `<div><b>Immunities:</b> ${defenses.immune.map(it => it.toTitleCase()).join(", ").qq()}</div>` : null,
+				defenses.conditionImmune.length ? `<div><b>Condition Immunities:</b> ${defenses.conditionImmune.map(it => it.toTitleCase()).join(", ").qq()}</div>` : null,
+			];
+			dispAuto.vee.html(lines.filter(Boolean).join(""));
+		};
+		["proficiencies", "senses", "defenses"].forEach(prop => this._addHookDerived(prop, hk));
+		hk();
+
+		return CharSheetUiUtil.getBox({
+			label: "Other Proficiencies &amp; Languages",
+			body: veT`<div class="ve-flex-col">
+				${dispAuto}
+				${CharSheetUiUtil.getTextarea(this._parent, "notesProficiencies", {placeholder: "Other notes..."})}
+			</div>`,
+			clazz: "ve-charsheet__box--grow",
+		});
+	}
+
+	// endregion
+
+	/* -------------------------------------------- */
+
+	// region Combat
+
+	_render_combat () {
+		return veT`<div class="ve-charsheet__box--gray ve-charsheet__combat">
+			<div class="ve-charsheet__combat-row">
+				${this._render_combat_ac()}
+				${this._render_combat_initiative()}
+				${this._render_combat_speed()}
+			</div>
+			${this._render_combat_hp()}
+			<div class="ve-charsheet__combat-row">
+				${this._render_combat_hitDice()}
+				${this._render_combat_deathSaves()}
+			</div>
+			${this._render_combat_rests()}
+		</div>`;
+	}
+
+	_render_combat_ac () {
+		const disp = veT`<div class="ve-charsheet__statbox-val ve-help-subtle"></div>`;
+		const dispWarn = veT`<div class="ve-charsheet__statbox-warn ve-hidden" title=""><span class="glyphicon glyphicon-warning-sign"></span></div>`;
+		const hk = () => {
+			const {ac, inventory} = this._derived;
+			disp.vee.txt(ac.total).vee.attr("title", CharSheetUiUtil.getTitle(ac.breakdown));
+			const warnings = [
+				inventory.nonProficientArmor.length ? `Not proficient with ${inventory.nonProficientArmor.join(", ")}: disadvantage on Strength/Dexterity rolls, and no spellcasting.` : null,
+				inventory.isArmorTooHeavy ? `Strength ${inventory.armorStrengthRequirement} needed for this armor: speed reduced by 10 ft.` : null,
+			].filter(Boolean);
+			dispWarn.vee.attr("title", warnings.join("\n")).vee.toggle(!!warnings.length);
+		};
+		this._addHookDerived("ac", hk);
+		this._addHookDerived("inventory", hk);
+		hk();
+		return veT`<div class="ve-charsheet__statbox ve-charsheet__statbox--shield">${dispWarn}${disp}<div class="ve-charsheet__statbox-label">Armor Class</div></div>`;
+	}
+
+	_render_combat_initiative () {
+		const btn = veT`<button class="ve-charsheet__statbox-val ve-charsheet__rollable"></button>`
+			.vee.onn("click", evt => CharSheetUiUtil.pRollD20({evt, rollerName: this._getRollerName(), label: "Initiative", bonus: this._derived.initiative.total}));
+		const hk = () => btn.vee.txt(UiUtil.intToBonus(this._derived.initiative.total)).vee.attr("title", CharSheetUiUtil.getTitle([...this._derived.initiative.breakdown, "", CharSheetUiUtil.getRollHint()]));
+		this._addHookDerived("initiative", hk);
+		hk();
+		return veT`<div class="ve-charsheet__statbox">${btn}<div class="ve-charsheet__statbox-label">Initiative</div></div>`;
+	}
+
+	_render_combat_speed () {
+		const disp = veT`<div class="ve-charsheet__statbox-val ve-help-subtle"></div>`;
+		const dispOther = veT`<div class="ve-charsheet__statbox-sub"></div>`;
+		const hk = () => {
+			const {speed} = this._derived;
+			disp.vee.txt(`${speed.walk} ft.`).vee.attr("title", CharSheetUiUtil.getTitle(speed.breakdown));
+			dispOther.vee.txt(speed.other.map(it => `${it.mode} ${it.speed} ft.`).join(", "));
+		};
+		this._addHookDerived("speed", hk);
+		hk();
+		return veT`<div class="ve-charsheet__statbox">${disp}${dispOther}<div class="ve-charsheet__statbox-label">Speed</div></div>`;
+	}
+
+	_render_combat_hp () {
+		const dispMax = veT`<span class="ve-help-subtle ve-bold"></span>`;
+
+		const iptCurrent = veT`<input class="ve-form-control ve-charsheet__ipt-hp" title="Current hit points">`
+			.vee.onn("change", () => {
+				const n = Math.round(Number(iptCurrent.vee.val()));
+				if (isNaN(n)) return hkHp();
+				this._parent.setHpCurrent(n);
+				hkHp();
+			});
+		const hkHp = () => {
+			const {hp} = this._derived;
+			dispMax.vee.txt(hp.max).vee.attr("title", CharSheetUiUtil.getTitle(hp.breakdown));
+			iptCurrent.vee.val(hp.current);
+			iptCurrent.vee.toggleClass("ve-charsheet__ipt-hp--low", hp.max > 0 && hp.current <= hp.max / 2);
+			iptCurrent.vee.toggleClass("ve-charsheet__ipt-hp--down", hp.max > 0 && hp.current === 0);
+		};
+		this._addHookDerived("hp", hkHp);
+		hkHp();
+
+		const iptAmount = veT`<input class="ve-form-control ve-input-xs ve-text-center ve-charsheet__ipt-hp-amount" placeholder="#" title="Amount of damage or healing">`;
+		const getAmount = () => {
+			const n = Math.round(Number(iptAmount.vee.val()));
+			iptAmount.vee.val("");
+			return isNaN(n) || n <= 0 ? 0 : n;
+		};
+		const btnHeal = veT`<button class="ve-btn ve-btn-xs ve-btn-success" title="Regain hit points">Heal</button>`
+			.vee.onn("click", () => this._parent.doApplyHealing(getAmount()));
+		const btnDamage = veT`<button class="ve-btn ve-btn-xs ve-btn-danger" title="Take damage (temporary hit points are lost first)">Damage</button>`
+			.vee.onn("click", () => this._parent.doApplyDamage(getAmount()));
+
+		const iptTemp = ComponentUiUtil.getIptInt(this._parent, "hpTemp", 0, {html: `<input class="ve-form-control ve-charsheet__ipt-hp ve-charsheet__ipt-hp--temp" title="Temporary hit points">`, min: 0});
+
+		return veT`<div class="ve-flex-col">
+			<div class="ve-charsheet__box ve-charsheet__hp">
+				<div class="ve-charsheet__hp-max">Hit Point Maximum ${dispMax}</div>
+				${iptCurrent}
+				<div class="ve-flex-vh-center ve-btn-group no-print ve-mb-1">${btnDamage}${iptAmount}${btnHeal}</div>
+				<div class="ve-charsheet__box-label"><span class="ve-charsheet__box-label-text">Current Hit Points</span></div>
+			</div>
+			<div class="ve-charsheet__box ve-charsheet__hp">
+				${iptTemp}
+				<div class="ve-charsheet__box-label"><span class="ve-charsheet__box-label-text">Temporary Hit Points</span></div>
+			</div>
+		</div>`;
+	}
+
+	_render_combat_hitDice () {
+		const wrp = veT`<div class="ve-flex-col ve-charsheet__hit-dice"></div>`;
+		const hk = () => {
+			wrp.vee.empty();
+			const {hitDice} = this._derived;
+			if (!hitDice.length) return wrp.vee.appends(veT`<div class="ve-muted ve-text-center">\u2014</div>`);
+			hitDice.forEach(({faces, total, remaining}) => {
+				const btnSpend = veT`<button class="ve-btn ve-btn-xxs ve-btn-default no-print" title="Spend a hit die: roll it, add your Constitution modifier, and regain that many hit points" ${remaining ? "" : "disabled"}>Spend</button>`
+					.vee.onn("click", () => this._parent.pSpendHitDie(faces));
+				wrp.vee.appends(veT`<div class="ve-flex-v-center ve-charsheet__hit-dice-row">
+					<span><b>${remaining}</b>/${total}d${faces}</span>
+					<span class="ve-ml-auto">${btnSpend}</span>
+				</div>`);
+			});
+		};
+		this._addHookDerived("hitDice", hk);
+		hk();
+		return CharSheetUiUtil.getBox({label: "Hit Dice", body: wrp, clazz: "ve-charsheet__box--half"});
+	}
+
+	_render_combat_deathSaves () {
+		const getBubbles = (prop, clazz) => {
+			const bubbles = [0, 1, 2].map(i => CharSheetUiUtil.getBubble({clazz: `ve-clickable ${clazz}`})
+				.vee.onn("click", () => this._state[prop] = this._state[prop] > i ? i : i + 1));
+			const hk = () => bubbles.forEach((b, i) => b.vee.toggleClass("ve-charsheet__bubble--active", this._state[prop] > i));
+			this._parent._addHookBase(prop, hk);
+			hk();
+			return bubbles;
+		};
+
+		const btnRoll = veT`<button class="ve-btn ve-btn-xxs ve-btn-default no-print" title="Roll a death saving throw. 10 or higher succeeds; a 1 counts as two failures; a 20 regains 1 hit point.">Roll</button>`
+			.vee.onn("click", evt => this._parent.pRollDeathSave(evt));
+
+		return CharSheetUiUtil.getBox({
+			label: "Death Saves",
+			clazz: "ve-charsheet__box--half",
+			eleControls: btnRoll,
+			body: veT`<div class="ve-flex-col ve-charsheet__death-saves">
+				<div class="ve-flex-v-center"><span class="ve-charsheet__death-saves-label">Successes</span>${getBubbles("deathSaveSuccesses", "ve-charsheet__bubble--success")}</div>
+				<div class="ve-flex-v-center"><span class="ve-charsheet__death-saves-label">Failures</span>${getBubbles("deathSaveFailures", "ve-charsheet__bubble--failure")}</div>
+			</div>`,
+		});
+	}
+
+	_render_combat_rests () {
+		const btnShort = veT`<button class="ve-btn ve-btn-xs ve-btn-default" title="Restores Pact Magic slots"><span class="glyphicon glyphicon-hourglass"></span> Short Rest</button>`
+			.vee.onn("click", () => this._parent.doShortRest());
+		const btnLong = veT`<button class="ve-btn ve-btn-xs ve-btn-default" title="Restores hit points, spell slots, and half your hit dice"><span class="glyphicon glyphicon-bed"></span> Long Rest</button>`
+			.vee.onn("click", () => this._parent.pDoLongRest());
+		return veT`<div class="ve-flex-h-center ve-btn-group no-print ve-mt-1">${btnShort}${btnLong}</div>`;
+	}
+
+	// endregion
+
+	/* -------------------------------------------- */
+
+	// region Attacks
+
+	_render_attacks () {
+		const wrpRows = veT`<div class="ve-flex-col"></div>`;
+
+		const hk = () => {
+			wrpRows.vee.empty();
+			this._derived.attacks.forEach(atk => {
+				const htmlName = atk.isItem
+					? CharSheetUiUtil.getEntityLinkHtml({tag: "item", name: atk.name, source: atk.source})
+					: atk.isSpell ? CharSheetUiUtil.getEntityLinkHtml({tag: "spell", name: atk.name, source: atk.source}) : atk.name.qq();
+
+				const eleAttack = atk.attackBonus != null
+					? veT`<button class="ve-charsheet__rollable ve-charsheet__attack-btn" title="${CharSheetUiUtil.getTitle([...(atk.attackBreakdown || []), atk.range ? `Range ${atk.range} ft.` : null, "", CharSheetUiUtil.getRollHint()]).qq()}">${UiUtil.intToBonus(atk.attackBonus)}</button>`
+						.vee.onn("click", evt => CharSheetUiUtil.pRollD20({evt, rollerName: this._getRollerName(), label: `${atk.name} Attack`, bonus: atk.attackBonus}))
+					: veT`<span class="ve-small">${(atk.saveText || "\u2014").qq()}</span>`;
+
+				const getBtnDamage = (dice, label) => veT`<button class="ve-charsheet__rollable ve-charsheet__attack-btn" title="${label ? `${label}\n` : ""}${CharSheetUiUtil.getRollHint({isDamage: true})}">${dice.qq()}</button>`
+					.vee.onn("click", evt => CharSheetUiUtil.pRollDamage({evt, rollerName: this._getRollerName(), label: `${atk.name} Damage`, dice}));
+
+				wrpRows.vee.appends(veT`<div class="ve-charsheet__attack-row">
+					<div class="ve-charsheet__attack-name">${htmlName}</div>
+					<div class="ve-text-center">${eleAttack}</div>
+					<div class="ve-flex-v-center ve-flex-wrap">
+						${getBtnDamage(atk.damage)}
+						${atk.damageAlt ? veT`<span class="ve-muted ve-mx-1">/</span>` : null}
+						${atk.damageAlt ? getBtnDamage(atk.damageAlt, "Two-handed (versatile)") : null}
+						<span class="ve-ml-1 ve-small">${(atk.damageType || "").qq()}</span>
+					</div>
+				</div>`);
+			});
+		};
+		this._addHookDerived("attacks", hk);
+		hk();
+
+		return CharSheetUiUtil.getBox({
+			label: "Attacks &amp; Spellcasting",
+			body: veT`<div class="ve-flex-col">
+				<div class="ve-charsheet__attack-row ve-charsheet__attack-head"><div>Name</div><div class="ve-text-center">Atk Bonus</div><div>Damage/Type</div></div>
+				${wrpRows}
+				${CharSheetUiUtil.getTextarea(this._parent, "notesAttacks", {placeholder: "Other attacks and notes...", clazz: "ve-charsheet__textarea--short"})}
+			</div>`,
+		});
+	}
+
+	// endregion
+
+	/* -------------------------------------------- */
+
+	// region Equipment
+
+	_render_equipment () {
+		const wrpCurrency = veT`<div class="ve-charsheet__currency"></div>`;
+		Parser.COIN_ABVS.forEach(coin => {
+			const ipt = veT`<input class="ve-form-control ve-charsheet__currency-ipt" title="${Parser.coinAbvToFull(coin).toTitleCase().qq()}">`;
+			ipt.vee.onn("change", () => {
+				const n = Math.round(Number(ipt.vee.val() || 0));
+				if (isNaN(n)) return hk();
+				this._parent.setCurrency(coin, n);
+			});
+			const hk = () => ipt.vee.val(this._state.currency?.[coin] || 0);
+			this._parent._addHookBase("currency", hk);
+			hk();
+			wrpCurrency.vee.appends(veT`<div class="ve-charsheet__currency-row"><div class="ve-charsheet__currency-label">${coin.toUpperCase()}</div>${ipt}</div>`);
+		});
+
+		const wrpItems = veT`<div class="ve-flex-col ve-charsheet__items"></div>`;
+		const dispSummary = veT`<div class="ve-charsheet__items-summary"></div>`;
+
+		const hkItems = () => {
+			wrpItems.vee.empty();
+			(this._state.items || []).forEach(itemState => wrpItems.vee.appends(this._render_equipment_row(itemState)));
+			if (!this._state.items?.length) wrpItems.vee.appends(veT`<div class="ve-muted ve-small ve-text-center ve-py-1">No items yet.</div>`);
+
+			const inv = this._derived.inventory;
+			dispSummary.vee.html([
+				`<span class="${inv.isOverCapacity ? "ve-charsheet__text-warning" : ""}" title="Items ${inv.weightItems} lb. + coins ${inv.weightCoins} lb.; carrying capacity is 15 \u00D7 Strength">Weight: ${inv.weightTotal}/${inv.capacity} lb.</span>`,
+				`<span class="${inv.isOverAttuned ? "ve-charsheet__text-warning" : ""}">Attuned: ${inv.attunedCount}/${CharSheetConsts.ATTUNEMENT_MAX}</span>`,
+				`<span title="Total value of coins">${inv.currencyTotalGp.toLocaleString()} gp</span>`,
+			].join(""));
+		};
+		this._parent._addHookBase("items", hkItems);
+		this._addHookDerived("inventory", hkItems);
+		hkItems();
+
+		const btnAdd = veT`<button class="ve-btn ve-btn-xs ve-btn-default no-print"><span class="glyphicon glyphicon-plus"></span> Add Items</button>`
+			.vee.onn("click", () => this._parent.pAddItems());
+
+		return CharSheetUiUtil.getBox({
+			label: "Equipment",
+			eleControls: btnAdd,
+			body: veT`<div class="ve-flex-col">
+				<div class="ve-flex">
+					${wrpCurrency}
+					<div class="ve-flex-col ve-w-100 ve-min-w-0">${wrpItems}</div>
+				</div>
+				${dispSummary}
+				${CharSheetUiUtil.getTextarea(this._parent, "notesEquipment", {placeholder: "Other equipment...", clazz: "ve-charsheet__textarea--short"})}
+			</div>`,
+		});
+	}
+
+	_render_equipment_row (itemState) {
+		const item = this._data.getItem(itemState);
+
+		const isEquippable = item && (item.weapon || item.armor || ["LA", "MA", "HA", "S", "M", "R"].includes(item.type?.split("|")[0]) || item.reqAttune || item.bonusAc || item.ability);
+		const btnEquip = veT`<button class="ve-btn ve-btn-xxs ve-btn-default ve-charsheet__item-toggle ${itemState.isEquipped ? "ve-active" : ""}" title="${itemState.isEquipped ? "Equipped (click to unequip)" : "Not equipped (click to equip)"}" ${isEquippable ? "" : "disabled"}><span class="glyphicon glyphicon-hand-up"></span></button>`
+			.vee.onn("click", () => this._parent.toggleItemEquipped(itemState.id));
+
+		const btnAttune = item?.reqAttune
+			? veT`<button class="ve-btn ve-btn-xxs ve-btn-default ve-charsheet__item-toggle ${itemState.isAttuned ? "ve-active" : ""}" title="${itemState.isAttuned ? "Attuned (click to end attunement)" : "Requires attunement (click to attune)"}"><span class="glyphicon glyphicon-link"></span></button>`
+				.vee.onn("click", () => this._parent.toggleItemAttuned(itemState.id))
+			: veT`<span class="ve-charsheet__item-toggle-spacer"></span>`;
+
+		const iptQty = veT`<input class="ve-form-control ve-input-xs ve-text-center ve-charsheet__ipt-qty" title="Quantity">`;
+		iptQty.vee.val(itemState.quantity ?? 1);
+		iptQty.vee.onn("change", () => {
+			const n = Math.round(Number(iptQty.vee.val()));
+			if (isNaN(n)) return iptQty.vee.val(itemState.quantity ?? 1);
+			this._parent.setItemQuantity(itemState.id, n);
+		});
+
+		const btnRemove = veT`<button class="ve-btn ve-btn-xxs ve-btn-danger no-print" title="Remove"><span class="glyphicon glyphicon-trash"></span></button>`
+			.vee.onn("click", () => this._parent.removeItem(itemState.id));
+
+		const htmlName = item ? CharSheetUiUtil.getEntityLinkHtml({tag: "item", name: item.name, source: item.source}) : `${itemState.name.qq()} <span class="ve-muted">(not found)</span>`;
+
+		return veT`<div class="ve-charsheet__item-row ${itemState.isEquipped ? "ve-charsheet__item-row--equipped" : ""}">
+			<div class="ve-flex-v-center no-print">${btnEquip}${btnAttune}</div>
+			<div class="ve-charsheet__item-name">${htmlName}</div>
+			${iptQty}
+			${btnRemove}
+		</div>`;
+	}
+
+	// endregion
+
+	/* -------------------------------------------- */
+
+	// region Personality and features
+
+	static _PERSONALITY_META = [
+		{prop: "personalityTraits", label: "Personality Traits", re: /personality trait/i},
+		{prop: "ideals", label: "Ideals", re: /ideal/i},
+		{prop: "bonds", label: "Bonds", re: /bond/i},
+		{prop: "flaws", label: "Flaws", re: /flaw/i},
+	];
+
+	/** Rows of a background's "Suggested Characteristics" table, e.g. its d8 personality traits. */
+	_getBackgroundCharacteristics (re) {
+		const bg = this._state.background ? this._data.getBackground(this._state.background) : null;
+		if (!bg) return [];
+
+		let out = [];
+		const walk = ent => {
+			if (!ent || typeof ent !== "object" || out.length) return;
+			if (ent instanceof Array) return ent.forEach(walk);
+			if (ent.type === "table" && ent.colLabels?.length >= 2 && re.test(Renderer.stripTags(`${ent.colLabels[1]}`))) {
+				out = (ent.rows || []).map(row => Renderer.stripTags(`${row[1] ?? ""}`)).filter(Boolean);
+				return;
+			}
+			if (ent.entries) walk(ent.entries);
+		};
+		walk(bg.entries);
+		return out;
+	}
+
+	_render_personality () {
+		const boxes = this.constructor._PERSONALITY_META.map(({prop, label, re}) => {
+			const btnRoll = CharSheetUiUtil.getBtnIcon({icon: "glyphicon glyphicon-random", title: `Roll a suggestion from your background`, clazz: "ve-btn-default ve-btn-xxs"})
+				.vee.onn("click", () => {
+					const rows = this._getBackgroundCharacteristics(re);
+					if (!rows.length) return JqueryUtil.doToast({type: "warning", content: "Your background has no suggestions for this. Choose a background first."});
+					const row = rows[RollerUtil.randomise(rows.length) - 1];
+					this._state[prop] = [this._state[prop], row].filter(Boolean).join("\n");
+				});
+			return CharSheetUiUtil.getBox({
+				label,
+				eleControls: btnRoll,
+				body: CharSheetUiUtil.getTextarea(this._parent, prop, {clazz: "ve-charsheet__textarea--short"}),
+				clazz: "ve-charsheet__box--white",
+			});
+		});
+		return veT`<div class="ve-charsheet__box--gray ve-charsheet__personality">${boxes}</div>`;
+	}
+
+	_render_features () {
+		const wrpList = veT`<div class="ve-flex-col ve-charsheet__features"></div>`;
+
+		const hk = () => {
+			const groups = [
+				{name: "Racial Traits", features: []},
+				{name: "Class Features", features: []},
+				{name: "Background Feature", features: []},
+				{name: "Feats", features: []},
+			];
+			this._derived.features.forEach(f => {
+				if (f.tag?.startsWith("{@feat ")) return groups[3].features.push(f);
+				if (f.tag) return groups[1].features.push(f);
+				if (f.sourceLabel?.startsWith("Background:")) return groups[2].features.push(f);
+				groups[0].features.push(f);
+			});
+
+			wrpList.vee.html(
+				groups
+					.filter(it => it.features.length)
+					.map(({name, features}) => `<div class="ve-charsheet__features-group">
+						<div class="ve-charsheet__features-head">${name}</div>
+						${features.map(f => `<div class="ve-charsheet__feature ${f.isSub ? "ve-charsheet__feature--sub" : ""}">${CharSheetUiUtil.getFeatureHtml(f)} <span class="ve-muted ve-small">${(f.sourceLabel || "").qq()}</span></div>`).join("")}
+					</div>`)
+					.join("") || `<div class="ve-muted ve-small">Features from your race, class, background, and feats appear here.</div>`,
+			);
+		};
+		this._addHookDerived("features", hk);
+		hk();
+
+		return CharSheetUiUtil.getBox({
+			label: "Features &amp; Traits",
+			body: veT`<div class="ve-flex-col">
+				${wrpList}
+				${CharSheetUiUtil.getTextarea(this._parent, "notesFeatures", {placeholder: "Other features and notes..."})}
+			</div>`,
+			clazz: "ve-charsheet__box--grow",
+		});
+	}
+
+	// endregion
+}
