@@ -53,7 +53,7 @@ const CLS_FIGHTER = {
 		[getFeature("Fighting Style", 1), getFeature("Second Wind", 1)],
 		[getFeature("Action Surge", 2)],
 		[{...getFeature("Martial Archetype", 3), gainSubclassFeature: true}],
-		[getFeature("Ability Score Improvement", 4)],
+		[getFeature("Ability Score Improvement", 4), {...getFeature("Martial Versatility", 4), source: "TCE", isClassFeatureVariant: true}],
 	],
 	subclassTitle: "Martial Archetype",
 	subclasses: [],
@@ -80,6 +80,55 @@ const CLS_WIZARD = {
 	subclasses: [],
 };
 
+const CLS_SORCERER = {
+	name: "Sorcerer",
+	source: "PHB",
+	hd: {number: 1, faces: 6},
+	proficiency: ["con", "cha"],
+	spellcastingAbility: "cha",
+	casterProgression: "full",
+	cantripProgression: [4, 4, 4],
+	spellsKnownProgression: [2, 3, 4],
+	classFeatures: [[getFeature("Spellcasting", 1, "Sorcerer")]],
+	classTableGroups: [
+		{
+			colLabels: ["{@filter 1st|spells|level=1|class=Sorcerer}"],
+			rowsSpellProgression: [[2], [3], [4, 2]],
+		},
+	],
+	subclasses: [],
+};
+
+const CLS_WARLOCK = {
+	name: "Warlock",
+	source: "PHB",
+	hd: {number: 1, faces: 8},
+	proficiency: ["wis", "cha"],
+	spellcastingAbility: "cha",
+	casterProgression: "pact",
+	cantripProgression: [...new Array(20)].map(() => 2),
+	spellsKnownProgression: [...new Array(20)].map((_, i) => Math.min(15, i + 2)),
+	classFeatures: [...new Array(20)].map((_, i) => {
+		const level = i + 1;
+		const arcanumLevel = {11: 6, 13: 7, 15: 8, 17: 9}[level];
+		return arcanumLevel ? [getFeature(`Mystic Arcanum (${Parser.getOrdinalForm(arcanumLevel)} level)`, level, "Warlock")] : [];
+	}),
+	classTableGroups: [
+		{
+			colLabels: ["Spell Slots", "Slot Level"],
+			rows: [...new Array(20)].map((_, i) => [i < 1 ? 1 : i < 10 ? 2 : i < 16 ? 3 : 4, `{@filter ${Parser.getOrdinalForm(Math.min(5, Math.ceil((i + 1) / 2)))}|spells|level=1}`]),
+		},
+	],
+	subclasses: [],
+};
+
+const SPELLS = [
+	{name: "Fire Bolt", source: "PHB", level: 0, spellAttack: ["R"], damageInflict: ["fire"], scalingLevelDice: {label: "fire damage", scaling: {1: "1d10", 5: "2d10", 11: "3d10", 17: "4d10"}}},
+	{name: "Mage Hand", source: "PHB", level: 0},
+	{name: "Magic Missile", source: "PHB", level: 1},
+	{name: "Shield", source: "PHB", level: 1},
+];
+
 const ITEMS = [
 	{name: "Chain Mail", source: "PHB", type: "HA", ac: 16, strength: "13", weight: 55},
 	{name: "Shield", source: "PHB", type: "S", ac: 2, weight: 6},
@@ -101,9 +150,9 @@ const DATA = {
 	getBackground () { return null; },
 	getFeat () { return null; },
 	getOptionalFeature () { return null; },
-	getClass (ref) { return this._get([CLS_FIGHTER, CLS_WIZARD], ref); },
+	getClass (ref) { return this._get([CLS_FIGHTER, CLS_WIZARD, CLS_SORCERER, CLS_WARLOCK], ref); },
 	getSubclass () { return null; },
-	getSpell () { return null; },
+	getSpell (ref) { return this._get(SPELLS, ref); },
 	getItem (ref) { return this._get(ITEMS, ref); },
 };
 
@@ -236,6 +285,12 @@ describe("CharSheetCalc.getDerived", () => {
 		expect(d.choiceSlots.some(it => it.type === CharSheetConsts.CHOICE_TYPE_SUBCLASS)).toBe(true);
 	});
 
+	it("Should only include optional class features from enabled sources", () => {
+		const state = {classes: [{id: "f", name: "Fighter", source: "PHB", level: 4}]};
+		expect(getDerived({...state, sources: ["PHB"]}).features.map(it => it.name)).not.toContain("Martial Versatility");
+		expect(getDerived({...state, sources: ["PHB", "TCE"]}).features.map(it => it.name)).toContain("Martial Versatility");
+	});
+
 	it("Should apply racial ability score choices", () => {
 		const d = getDerived({
 			race: {name: "Half-Elf", source: "PHB"},
@@ -307,6 +362,64 @@ describe("CharSheetCalc.getDerived", () => {
 		// Saving throw proficiencies only come from the first class
 		expect(d.saves.int.isProf).toBe(false);
 		expect(d.hp.max).toBe(10 + 3 * 4);
+	});
+
+	it("Should count spells per class, and limit each class to its own spell levels", () => {
+		const d = getDerived({
+			abilityBase: {str: 10, dex: 10, con: 10, int: 16, wis: 10, cha: 14},
+			classes: [
+				{id: "w", name: "Wizard", source: "PHB", level: 3},
+				{id: "s", name: "Sorcerer", source: "PHB", level: 1},
+			],
+			spells: [
+				{id: "1", name: "Fire Bolt", source: "PHB", classId: "s"},
+				{id: "2", name: "Mage Hand", source: "PHB", classId: "w"},
+				{id: "3", name: "Magic Missile", source: "PHB", classId: "w", isPrepared: true},
+				{id: "4", name: "Shield", source: "PHB", classId: "s"},
+			],
+		});
+
+		const wizard = d.spellcasting.casters.find(it => it.classId === "w");
+		const sorcerer = d.spellcasting.casters.find(it => it.classId === "s");
+
+		expect(wizard.maxSpellLevel).toBe(2);
+		expect(sorcerer.maxSpellLevel).toBe(1);
+		// Combined caster level 4 for slots
+		expect(d.spellcasting.slots).toEqual([4, 3, 0, 0, 0, 0, 0, 0, 0]);
+
+		expect([wizard.cntCantrips, wizard.cntLeveled, wizard.cntPrepared]).toEqual([1, 1, 1]);
+		expect([sorcerer.cntCantrips, sorcerer.cntLeveled]).toEqual([1, 1]);
+
+		// Sorcerers know their spells, so they are always ready
+		const shield = d.spells.find(it => it.name === "Shield");
+		expect(shield.isAlwaysPrepared).toBe(true);
+		expect(shield.isPrepared).toBe(true);
+		expect(d.spells.find(it => it.name === "Magic Missile").isAlwaysPrepared).toBe(false);
+
+		// Fire Bolt uses the sorcerer's Charisma
+		expect(d.attacks.find(it => it.name === "Fire Bolt").attackBonus).toBe(2 + 2);
+	});
+
+	it("Should give warlocks Mystic Arcanum spell levels", () => {
+		const getWarlock = level => getDerived({classes: [{id: "k", name: "Warlock", source: "PHB", level}]}).spellcasting;
+
+		expect(getWarlock(9).pact).toEqual({count: 2, level: 5});
+		expect(getWarlock(9).mysticArcanum).toEqual([]);
+		expect(getWarlock(9).casters[0].maxSpellLevel).toBe(5);
+
+		expect(getWarlock(13).mysticArcanum).toEqual([6, 7]);
+		expect(getWarlock(13).casters[0].maxSpellLevel).toBe(7);
+		expect(getWarlock(13).maxSpellLevel).toBe(7);
+		expect(getWarlock(17).casters[0].maxSpellLevel).toBe(9);
+	});
+
+	it("Should link spells without a class to the only spellcasting class", () => {
+		const d = getDerived({
+			classes: [{id: "w", name: "Wizard", source: "PHB", level: 1}],
+			spells: [{id: "1", name: "Magic Missile", source: "PHB"}],
+		});
+		expect(d.spells[0].classId).toBe("w");
+		expect(d.spellcasting.casters[0].cntLeveled).toBe(1);
 	});
 
 	it("Should respect manual proficiency overrides", () => {

@@ -162,6 +162,7 @@ export class CharSheetConsts {
 	static CHOICE_TYPE_FEAT = "feat";
 	static CHOICE_TYPE_SPELL = "spell";
 	static CHOICE_TYPE_SPELL_SET = "spellSet";
+	static CHOICE_TYPE_SPELLCASTING_ABILITY = "spellcastingAbility";
 	static CHOICE_TYPE_ASI = "asi";
 	static CHOICE_TYPE_OPTIONAL_FEATURE = "optionalFeature";
 	static CHOICE_TYPE_SUBCLASS = "subclass";
@@ -179,6 +180,7 @@ export class CharSheetConsts {
 		[this.CHOICE_TYPE_FEAT]: "Feat",
 		[this.CHOICE_TYPE_SPELL]: "Spell",
 		[this.CHOICE_TYPE_SPELL_SET]: "Spell List",
+		[this.CHOICE_TYPE_SPELLCASTING_ABILITY]: "Spellcasting Ability",
 		[this.CHOICE_TYPE_ASI]: "Ability Score Improvement",
 		[this.CHOICE_TYPE_OPTIONAL_FEATURE]: "Option",
 		[this.CHOICE_TYPE_SUBCLASS]: "Subclass",

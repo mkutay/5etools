@@ -25,6 +25,7 @@ export class CharSheetUi extends BaseComponent {
 		"deathSaveFailures",
 		"spellSlotsSpent",
 		"pactSlotsSpent",
+		"arcanumSpent",
 		"personalityTraits",
 		"ideals",
 		"bonds",
@@ -118,6 +119,7 @@ export class CharSheetUi extends BaseComponent {
 			spells: [],
 			spellSlotsSpent: {},
 			pactSlotsSpent: 0,
+			arcanumSpent: {},
 
 			personalityTraits: "",
 			ideals: "",
@@ -586,7 +588,12 @@ export class CharSheetUi extends BaseComponent {
 
 	// region Spells
 
-	async pAddSpells ({filterExpression = null} = {}) {
+	/**
+	 * @param [opts]
+	 * @param [opts.filterExpression] Initial filter for the spell picker.
+	 * @param [opts.classId] The spellcasting class (from `state.classes`) the spells are learned by.
+	 */
+	async pAddSpells ({filterExpression = null, classId = null} = {}) {
 		const selected = await this._data.pGetModalSelection({modalFilter: this._data.getModalFilterSpells({sources: this._state.sources}), filterExpression});
 		if (!selected?.length) return;
 
@@ -594,7 +601,7 @@ export class CharSheetUi extends BaseComponent {
 		const toAdd = selected
 			.map(li => this._data.getSpell({name: li.name, source: li.values.sourceJson}))
 			.filter(spell => spell && !existing.has(`${spell.name}|${spell.source}`.toLowerCase()))
-			.map(spell => ({id: CryptUtil.uid(), ...CharSheetUiUtil.getEntityRef(spell), isPrepared: false}));
+			.map(spell => ({id: CryptUtil.uid(), ...CharSheetUiUtil.getEntityRef(spell), classId, isPrepared: false}));
 		if (!toAdd.length) return;
 
 		this._state.spells = [...this._state.spells, ...toAdd];
@@ -604,8 +611,16 @@ export class CharSheetUi extends BaseComponent {
 		this._state.spells = this._state.spells.filter(it => it.id !== id);
 	}
 
+	setSpellClass (id, classId) {
+		this._state.spells = this._state.spells.map(it => it.id === id ? {...it, classId: classId || null} : it);
+	}
+
 	toggleSpellPrepared (id) {
 		this._state.spells = this._state.spells.map(it => it.id === id ? {...it, isPrepared: !it.isPrepared} : it);
+	}
+
+	toggleArcanumSpent (level) {
+		this._state.arcanumSpent = {...this._state.arcanumSpent, [level]: !this._state.arcanumSpent?.[level]};
 	}
 
 	setSpellSlotsSpent (level, count) {
@@ -799,6 +814,7 @@ export class CharSheetUi extends BaseComponent {
 			hitDiceSpent,
 			spellSlotsSpent: {},
 			pactSlotsSpent: 0,
+			arcanumSpent: {},
 			deathSaveSuccesses: 0,
 			deathSaveFailures: 0,
 		});
