@@ -1180,6 +1180,223 @@
 			}
 		}
 		// endregion
+
+		// region Limited uses
+		&resource-row {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto auto 22px;
+			gap: 6px;
+			align-items: center;
+			min-height: 24px;
+			padding: 1px 0;
+			border-bottom: 1px solid var(--charsheet-line);
+
+			&:last-child {
+				border-bottom: 0;
+			}
+		}
+
+		&resource-name {
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+
+		&resource-die {
+			font-size: 12px;
+		}
+
+		&resource-ipt {
+			width: 42px !important;
+			height: 20px;
+			padding: 0 2px;
+		}
+
+		&resource-recharge {
+			color: vars.$rgb-font--muted;
+			font-size: 10px;
+			text-align: right;
+		}
+
+		&resource-unlimited {
+			font-size: 16px;
+			line-height: 1;
+		}
+
+		&bubble--resource {
+			border-radius: 2px;
+		}
+		// endregion
+
+		// region Homebrew
+		&link-btn {
+			padding: 0;
+			border: 0;
+			background: none;
+			color: vars.$rgb-link-blue;
+			text-align: left;
+
+			&:hover,
+			&:focus-visible {
+				text-decoration: underline;
+			}
+		}
+
+		&tag-homebrew {
+			display: inline-block;
+			padding: 0 3px;
+			border-radius: 3px;
+			background: vars.$rgb-bg-homebrew;
+			font-size: 9px;
+			line-height: 13px;
+			vertical-align: middle;
+		}
+
+		&box-controls {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 4px;
+		}
+
+		&homebrew {
+			margin-top: 16px;
+		}
+		// endregion
+
+		// region Dialogs
+		// Dialogs are outside the sheet, so they use the site's colours rather than the sheet's.
+		&form {
+			display: flex;
+			flex-direction: column;
+			gap: 8px;
+			padding: 4px 0;
+		}
+
+		&form-row {
+			display: grid;
+			grid-template-columns: 150px minmax(0, 1fr);
+			gap: 4px 10px;
+			align-items: center;
+			margin: 0;
+			font-weight: normal;
+
+			> span:first-child {
+				font-weight: bold;
+			}
+
+			&--bool {
+				display: flex;
+				gap: 6px;
+				padding-left: 160px;
+
+				> span:first-of-type {
+					font-weight: normal;
+				}
+			}
+		}
+
+		&form-textarea {
+			min-height: 70px;
+			resize: vertical;
+		}
+
+		&form-ipt-num {
+			max-width: 100px;
+		}
+
+		&modal-label {
+			margin: 10px 0 4px;
+			font-weight: bold;
+
+			&:first-child {
+				margin-top: 0;
+			}
+		}
+
+		&levelup-classes {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 6px;
+		}
+
+		&levelup-changes {
+			ul {
+				margin: 2px 0 8px;
+				padding-left: 20px;
+			}
+		}
+
+		&levelup-choice {
+			color: vars.$rgb-alert-text-warning;
+		}
+
+		&equip-section {
+			padding: 8px 0;
+			border-bottom: 1px solid vars.$rgb-border-grey;
+
+			&:last-child {
+				border-bottom: 0;
+			}
+
+			&--excluded {
+				opacity: 0.6;
+			}
+		}
+
+		&equip-section-head {
+			display: flex;
+			align-items: center;
+			gap: 6px;
+			margin-bottom: 6px;
+			font-weight: normal;
+		}
+
+		&equip-groups {
+			gap: 6px;
+			padding-left: 20px;
+		}
+
+		&equip-group {
+			display: flex;
+			flex-direction: column;
+			gap: 2px;
+			padding-left: 8px;
+			border-left: 2px solid vars.$rgb-border-grey;
+		}
+
+		&equip-option {
+			display: flex;
+			align-items: baseline;
+			gap: 6px;
+			margin: 0;
+			font-weight: normal;
+
+			&--inactive {
+				color: vars.$rgb-font--muted;
+			}
+		}
+
+		&equip-option-key {
+			flex-shrink: 0;
+			color: vars.$rgb-font--muted;
+		}
+
+		&equip-sels {
+			display: inline-flex;
+			flex-wrap: wrap;
+			gap: 4px;
+		}
+
+		&equip-sel {
+			display: inline-block;
+			width: auto;
+			max-width: 220px;
+
+			&--unset {
+				border-color: vars.$rgb-border-yellow--statblock;
+			}
+		}
+		// endregion
 	}
 
 	// region Interactive sheet

@@ -1,5 +1,7 @@
 import {CharSheetConsts} from "./charsheet-consts.js";
 import {CharSheetChoiceUtil} from "./charsheet-choices.js";
+import {CharSheetHomebrew} from "./charsheet-homebrew.js";
+import {CharSheetResources} from "./charsheet-resources.js";
 
 /**
  * Computes everything on the sheet which can be derived from the character's state and the 5etools data.
@@ -140,6 +142,80 @@ export class CharSheetCalc {
 		return isNaN(num) ? 0 : num;
 	}
 
+	/**
+	 * What changes between two versions of a character, e.g. before and after gaining a level.
+	 * @param cur Derived values (from `getDerived`) before.
+	 * @param nxt Derived values after.
+	 * @return {Array<{type: string, text: string, tag?: string}>}
+	 */
+	static getLevelUpChanges ({cur, nxt}) {
+		const out = [];
+		const getChange = (a, b, fmt = it => it) => `${fmt(a)} \u2192 ${fmt(b)}`;
+
+		if (nxt.hp.max !== cur.hp.max) out.push({type: "hp", text: `Hit point maximum ${getChange(cur.hp.max, nxt.hp.max)} (${UiUtil.intToBonus(nxt.hp.max - cur.hp.max)})`});
+		if (nxt.pb !== cur.pb) out.push({type: "pb", text: `Proficiency bonus ${getChange(cur.pb, nxt.pb, UiUtil.intToBonus)}`});
+
+		// Features
+		const getFeatureKey = f => `${f.name}|${f.sourceLabel}`;
+		const curFeatures = new Set(cur.features.map(getFeatureKey));
+		nxt.features
+			.filter(f => !curFeatures.has(getFeatureKey(f)))
+			.forEach(f => out.push({type: "feature", text: f.name, tag: f.tag, entry: f.entry, sourceLabel: f.sourceLabel}));
+
+		// Choices to make
+		const curSlots = new Set(cur.choiceSlots.map(it => it.key));
+		nxt.choiceSlots
+			.filter(slot => !curSlots.has(slot.key))
+			.forEach(slot => {
+				const typeName = slot.label || CharSheetConsts.CHOICE_TYPE_TO_FULL[slot.type] || "Choice";
+				out.push({type: "choice", text: `${typeName}${slot.count > 1 ? ` (choose ${slot.count})` : ""}`, sourceLabel: slot.sourceLabel});
+			});
+
+		// Spellcasting
+		const slotsCur = cur.spellcasting.slots;
+		nxt.spellcasting.slots.forEach((n, i) => {
+			if (n !== slotsCur[i]) out.push({type: "spellSlots", text: `${Parser.getOrdinalForm(i + 1)}-level spell slots ${getChange(slotsCur[i], n)}`});
+		});
+		const pactCur = cur.spellcasting.pact;
+		const pactNxt = nxt.spellcasting.pact;
+		if (pactNxt && (pactNxt.count !== pactCur?.count || pactNxt.level !== pactCur?.level)) {
+			out.push({type: "spellSlots", text: `Pact Magic: ${pactNxt.count} ${Parser.getOrdinalForm(pactNxt.level)}-level slot${pactNxt.count === 1 ? "" : "s"}`});
+		}
+		nxt.spellcasting.casters.forEach(casterNxt => {
+			const casterCur = cur.spellcasting.casters.find(it => it.classId === casterNxt.classId);
+			const pushIfChanged = (prop, label) => {
+				const a = casterCur?.[prop] ?? 0;
+				const b = casterNxt[prop] ?? 0;
+				if (a !== b) out.push({type: "spells", text: `${casterNxt.name}: ${label} ${getChange(a, b)}`});
+			};
+			pushIfChanged("cantripsKnown", "cantrips known");
+			pushIfChanged(casterNxt.preparedCount != null ? "preparedCount" : "spellsKnown", casterNxt.preparedCount != null ? "spells prepared" : "spells known");
+			if ((casterNxt.maxSpellLevel || 0) > (casterCur?.maxSpellLevel || 0)) out.push({type: "spells", text: `${casterNxt.name}: can learn ${Parser.getOrdinalForm(casterNxt.maxSpellLevel)}-level spells`});
+		});
+
+		// Limited-use features
+		(nxt.resources || []).forEach(resNxt => {
+			const resCur = (cur.resources || []).find(it => it.id === resNxt.id);
+			const fmt = it => it === Infinity ? "unlimited" : it;
+			if (!resCur) return out.push({type: "resource", text: `${resNxt.name}: ${fmt(resNxt.max)}${resNxt.die ? ` (${resNxt.die})` : ""}`});
+			if (resCur.max !== resNxt.max) out.push({type: "resource", text: `${resNxt.name} ${getChange(resCur.max, resNxt.max, fmt)}`});
+			if (resCur.die !== resNxt.die) out.push({type: "resource", text: `${resNxt.name} die ${getChange(resCur.die, resNxt.die)}`});
+		});
+
+		return out;
+	}
+
+	/** A stand-in for a homebrew item typed in by the player, so it can be weighed and valued like any other item. */
+	static getCustomItem (itemState) {
+		return {
+			name: itemState.name || "Custom item",
+			source: "",
+			weight: Number(itemState.weight) || 0,
+			value: Math.round((Number(itemState.valueGp) || 0) * 100),
+			_isCustom: true,
+		};
+	}
+
 	/** Items which are "active", i.e. equipped, and attuned if the item requires attunement. */
 	static isItemActive (itemState, item) {
 		if (!itemState.isEquipped) return false;
@@ -176,6 +252,7 @@ class _CharSheetDerivedBuilder {
 		this._features = []; // {name, tag, entry, sourceLabel, level}
 		this._featureNames = new Set();
 		this._optionalFeatures = []; // {uid, ent, sourceLabel}
+		this._modifiers = CharSheetHomebrew.getActiveModifiers(state);
 	}
 
 	/* -------------------------------------------- */
@@ -188,6 +265,7 @@ class _CharSheetDerivedBuilder {
 		this._buildClasses();
 		this._buildFeats();
 		this._buildOptionalFeatures();
+		this._buildHomebrew();
 
 		const abilities = this._getAbilities();
 		const abilityMods = Object.fromEntries(Parser.ABIL_ABVS.map(ab => [ab, abilities[ab].mod]));
@@ -224,6 +302,7 @@ class _CharSheetDerivedBuilder {
 			hp,
 			hitDice: this._getHitDice(),
 			senses: this._getSenses(),
+			resources: this._getResources(ctx),
 			defenses: this._getDefenses(),
 
 			proficiencies: this._getProficiencyLists(),
@@ -272,7 +351,7 @@ class _CharSheetDerivedBuilder {
 
 		this._itemMetas = (this._state.items || [])
 			.map(itemState => {
-				const item = this._data.getItem(itemState);
+				const item = itemState.isCustom ? CharSheetCalc.getCustomItem(itemState) : this._data.getItem(itemState);
 				return {state: itemState, item, isActive: CharSheetCalc.isItemActive(itemState, item)};
 			});
 		this._itemMetasActive = this._itemMetas.filter(it => it.item && it.isActive);
@@ -333,10 +412,10 @@ class _CharSheetDerivedBuilder {
 		if (meta.ability && meta.spells.length) this._spellcastingAbilitiesGranted.push({ability: meta.ability, sourceLabel});
 	}
 
-	_addFeature ({name, tag = null, entry = null, sourceLabel, level = null, isSub = false, classId = null}) {
+	_addFeature ({name, tag = null, entry = null, sourceLabel, level = null, isSub = false, classId = null, customId = null}) {
 		if (!name) return;
 		this._featureNames.add(name.toLowerCase());
-		this._features.push({name, tag, entry, sourceLabel, level, isSub, classId});
+		this._features.push({name, tag, entry, sourceLabel, level, isSub, classId, customId});
 	}
 
 	_hasFeature (name) { return this._featureNames.has(name.toLowerCase()); }
@@ -522,6 +601,7 @@ class _CharSheetDerivedBuilder {
 					tag: `{@subclassFeature ${DataUtil.class.packUidSubclassFeature(feature, {isMaintainCase: true})}}`,
 					sourceLabel: `${subclass.shortName || subclass.name} ${feature.level}`,
 					level: feature.level,
+					classId: meta.id,
 				});
 
 				// Features nested inside a "header" feature, e.g. "Arcane Ward" inside "School of Abjuration"
@@ -536,6 +616,7 @@ class _CharSheetDerivedBuilder {
 							sourceLabel: `${subclass.shortName || subclass.name} ${ent.level}`,
 							level: ent.level,
 							isSub: true,
+							classId: meta.id,
 						});
 					});
 			});
@@ -663,6 +744,57 @@ class _CharSheetDerivedBuilder {
 
 	/* -------------------------------------------- */
 
+	// region Homebrew
+
+	_buildHomebrew () {
+		const targetToGrantType = {
+			"prof:save": CharSheetConsts.CHOICE_TYPE_SAVE,
+			"prof:skill": CharSheetConsts.CHOICE_TYPE_SKILL,
+			"prof:expertise": CharSheetConsts.CHOICE_TYPE_EXPERTISE,
+			"prof:armor": CharSheetConsts.CHOICE_TYPE_ARMOR,
+			"prof:weapon": CharSheetConsts.CHOICE_TYPE_WEAPON,
+			"prof:tool": CharSheetConsts.CHOICE_TYPE_TOOL,
+			"prof:language": CharSheetConsts.CHOICE_TYPE_LANGUAGE,
+		};
+		this._modifiers.forEach(mod => {
+			const type = targetToGrantType[mod.target];
+			if (!type) return;
+			this._addGrant(type, `${mod.value}`.trim().toLowerCase(), this._getModifierLabel(mod));
+		});
+
+		(this._state.customFeatures || []).forEach(feature => {
+			if (!feature?.name) return;
+			this._addFeature({
+				name: feature.name,
+				entry: feature.text ? {type: "entries", name: feature.name, entries: [feature.text]} : null,
+				sourceLabel: "Homebrew",
+				customId: feature.id,
+			});
+		});
+	}
+
+	_getModifierLabel (mod) { return mod.label?.trim() || "Homebrew"; }
+
+	/**
+	 * The total of the numeric homebrew modifiers for any of the given targets, e.g. `["save:all", "save:dex"]`.
+	 * @return {{total: number, breakdown: Array<string>}}
+	 */
+	_getModifierMeta (targets, {unit = ""} = {}) {
+		const mods = this._modifiers.filter(mod => targets.includes(mod.target) && CharSheetHomebrew.getModifierTarget(mod.target)?.kind === CharSheetHomebrew.KIND_NUMBER);
+		return {
+			total: mods.map(mod => Number(mod.value)).sum(),
+			breakdown: mods.map(mod => `${this._getModifierLabel(mod)} ${UiUtil.intToBonus(Number(mod.value))}${unit}`),
+		};
+	}
+
+	_getModifierValues (target) {
+		return this._modifiers.filter(mod => mod.target === target).map(mod => `${mod.value}`.trim());
+	}
+
+	// endregion
+
+	/* -------------------------------------------- */
+
 	// region Abilities
 
 	_getAbilities () {
@@ -697,6 +829,10 @@ class _CharSheetDerivedBuilder {
 					breakdown.push(`${item.name} ${UiUtil.intToBonus(ability[ab])}`);
 				}
 			});
+
+			const homebrew = this._getModifierMeta([`ability:${ab}`]);
+			total += homebrew.total;
+			breakdown.push(...homebrew.breakdown);
 
 			if (misc) {
 				total += misc;
@@ -748,6 +884,10 @@ class _CharSheetDerivedBuilder {
 				breakdown.push(`Items ${UiUtil.intToBonus(itemBonus)}`);
 			}
 
+			const homebrew = this._getModifierMeta(["save:all", `save:${ab}`]);
+			total += homebrew.total;
+			breakdown.push(...homebrew.breakdown);
+
 			out[ab] = {isProf, isProfAuto: !!sourcesProf.length, isOverride: override != null, total, breakdown};
 		});
 		return out;
@@ -792,6 +932,10 @@ class _CharSheetDerivedBuilder {
 				}
 			}
 
+			const homebrew = this._getModifierMeta(["skill:all", `skill:${skill}`]);
+			total += homebrew.total;
+			breakdown.push(...homebrew.breakdown);
+
 			out[skill] = {
 				ability: ab,
 				profLevel,
@@ -811,7 +955,9 @@ class _CharSheetDerivedBuilder {
 			const bonusObservant = isObservant && ["perception", "investigation"].includes(skill) ? 5 : 0;
 			const breakdown = [`10 + ${skill.toTitleCase()} ${UiUtil.intToBonus(skills[skill].total)}`];
 			if (bonusObservant) breakdown.push(`Observant +5`);
-			return {total: 10 + skills[skill].total + bonusObservant, breakdown};
+			const homebrew = this._getModifierMeta([`passive:${skill}`]);
+			breakdown.push(...homebrew.breakdown);
+			return {total: 10 + skills[skill].total + bonusObservant + homebrew.total, breakdown};
 		};
 		return {
 			perception: get("perception"),
@@ -840,6 +986,10 @@ class _CharSheetDerivedBuilder {
 			total += 5;
 			breakdown.push("Alert +5");
 		}
+
+		const homebrew = this._getModifierMeta(["initiative"]);
+		total += homebrew.total;
+		breakdown.push(...homebrew.breakdown);
 
 		const misc = Number(this._state.initiativeBonusMisc || 0);
 		if (misc) {
@@ -919,6 +1069,10 @@ class _CharSheetDerivedBuilder {
 			breakdown.push("Fighting Style: Defense +1");
 		}
 
+		const homebrew = this._getModifierMeta(["ac"]);
+		total += homebrew.total;
+		breakdown.push(...homebrew.breakdown);
+
 		const misc = Number(this._state.acBonusMisc || 0);
 		if (misc) {
 			total += misc;
@@ -965,6 +1119,10 @@ class _CharSheetDerivedBuilder {
 			walk -= 10;
 			breakdown.push(`${armor.name} (Strength ${strReq} required) -10 ft.`);
 		}
+
+		const homebrew = this._getModifierMeta(["speed"], {unit: " ft."});
+		walk += homebrew.total;
+		breakdown.push(...homebrew.breakdown);
 
 		const misc = Number(this._state.speedBonusMisc || 0);
 		if (misc) {
@@ -1014,6 +1172,15 @@ class _CharSheetDerivedBuilder {
 			breakdown.push(`${name} +${amount}`);
 		});
 
+		const homebrewPerLevel = this._getModifierMeta(["hpPerLevel"]);
+		if (homebrewPerLevel.total) {
+			total += homebrewPerLevel.total * this._totalLevel;
+			breakdown.push(...homebrewPerLevel.breakdown.map(it => `${it} per level`));
+		}
+		const homebrew = this._getModifierMeta(["hpMax"]);
+		total += homebrew.total;
+		breakdown.push(...homebrew.breakdown);
+
 		const misc = Number(this._state.hpMaxBonus || 0);
 		if (misc) {
 			total += misc;
@@ -1047,6 +1214,7 @@ class _CharSheetDerivedBuilder {
 		const out = [];
 		if (this._race?.darkvision) out.push(`Darkvision ${this._race.darkvision} ft.`);
 		if (this._race?.blindsight) out.push(`Blindsight ${this._race.blindsight} ft.`);
+		out.push(...this._getModifierValues("sense"));
 		return out;
 	}
 
@@ -1054,10 +1222,12 @@ class _CharSheetDerivedBuilder {
 		const getNames = arr => (arr || [])
 			.map(it => typeof it === "string" ? it : null)
 			.filter(Boolean);
+		const getWithHomebrew = (arr, target) => [...getNames(arr), ...this._getModifierValues(target)].unique();
 		return {
-			resist: getNames(this._race?.resist),
-			immune: getNames(this._race?.immune),
-			conditionImmune: getNames(this._race?.conditionImmune),
+			resist: getWithHomebrew(this._race?.resist, "resist"),
+			immune: getWithHomebrew(this._race?.immune, "immune"),
+			vulnerable: getWithHomebrew(this._race?.vulnerable, "vulnerable"),
+			conditionImmune: getWithHomebrew(this._race?.conditionImmune, "conditionImmune"),
 		};
 	}
 
@@ -1086,6 +1256,9 @@ class _CharSheetDerivedBuilder {
 
 		const uids = [
 			`${item.name}|${item.source}`.toLowerCase(),
+			// Homebrew proficiencies are typed in by name, e.g. "longsword"
+			item.name.toLowerCase(),
+			item.baseItem ? item.baseItem.split("|")[0].toLowerCase() : null,
 			item.baseItem ? (item.baseItem.includes("|") ? item.baseItem : `${item.baseItem}|${Parser.SRC_PHB}`).toLowerCase() : null,
 		].filter(Boolean);
 		return uids.some(uid => profs.has(uid));
@@ -1110,8 +1283,10 @@ class _CharSheetDerivedBuilder {
 	// region Spellcasting
 
 	_getSpellcasting ({abilityMods, pb}) {
-		const itemSpellAttack = this._itemMetasActive.map(({item}) => CharSheetCalc.getBonusNumber(item.bonusSpellAttack)).sum();
-		const itemSpellDc = this._itemMetasActive.map(({item}) => CharSheetCalc.getBonusNumber(item.bonusSpellSaveDc)).sum();
+		const itemSpellAttack = this._itemMetasActive.map(({item}) => CharSheetCalc.getBonusNumber(item.bonusSpellAttack)).sum()
+			+ this._getModifierMeta(["spellAttack"]).total;
+		const itemSpellDc = this._itemMetasActive.map(({item}) => CharSheetCalc.getBonusNumber(item.bonusSpellSaveDc)).sum()
+			+ this._getModifierMeta(["spellDc"]).total;
 
 		const casters = [];
 		this._classMetas.forEach(meta => {
@@ -1222,6 +1397,28 @@ class _CharSheetDerivedBuilder {
 	}
 
 	/** Per-class counts of the spells on the sheet, to compare against cantrips/spells known and prepared. */
+	/** A homebrew spell typed in by the player. */
+	_getCustomSpell ({spellState, spellcasting}) {
+		const level = Math.max(0, Math.min(9, Math.round(Number(spellState.level) || 0)));
+		const caster = this._getSpellCaster({spellState, casters: spellcasting.casters});
+		const isAlwaysPrepared = level === 0 || (caster != null && caster.preparedCount == null);
+		return {
+			id: spellState.id,
+			name: spellState.name || "Custom spell",
+			source: "",
+			level,
+			classId: caster?.classId ?? null,
+			className: caster?.name ?? null,
+			isCustom: true,
+			notes: spellState.notes || "",
+			isGranted: false,
+			isAlwaysPrepared,
+			isPrepared: isAlwaysPrepared || !!spellState.isPrepared,
+			isRitual: !!spellState.isRitual,
+			isConcentration: !!spellState.isConcentration,
+		};
+	}
+
 	_getSpellcastingWithCounts ({spellcasting, spells}) {
 		return {
 			...spellcasting,
@@ -1263,6 +1460,8 @@ class _CharSheetDerivedBuilder {
 		});
 
 		(this._state.spells || []).forEach(spellState => {
+			if (spellState.isCustom) return out.push(this._getCustomSpell({spellState, spellcasting}));
+
 			const spell = this._data.getSpell(spellState);
 			if (!spell) return;
 			const caster = this._getSpellCaster({spellState, casters: spellcasting.casters});
@@ -1299,6 +1498,8 @@ class _CharSheetDerivedBuilder {
 		const isMartialArts = lvlMonk && this._hasFeature("martial arts");
 		const isArchery = this._optionalFeatures.some(it => it.ent.name.toLowerCase() === "archery");
 		const isDueling = this._optionalFeatures.some(it => it.ent.name.toLowerCase() === "dueling");
+		const homebrewAttack = this._getModifierMeta(["attack"]);
+		const homebrewDamage = this._getModifierMeta(["damage"]);
 
 		this._itemMetas
 			.filter(({state, item}) => state.isEquipped && item && (item.weapon || ["M", "R"].includes(CharSheetCalc.getItemTypeAbv(item))))
@@ -1324,8 +1525,8 @@ class _CharSheetDerivedBuilder {
 				const bonusStyleAttack = isArchery && isRanged ? 2 : 0;
 				const bonusStyleDamage = isDueling && !isRanged && !props.includes("2H") ? 2 : 0;
 
-				const attackBonus = abilityMods[ab] + (isProf ? pb : 0) + bonusMagicAttack + bonusStyleAttack;
-				const damageBonus = abilityMods[ab] + bonusMagicDamage + bonusStyleDamage;
+				const attackBonus = abilityMods[ab] + (isProf ? pb : 0) + bonusMagicAttack + bonusStyleAttack + homebrewAttack.total;
+				const damageBonus = abilityMods[ab] + bonusMagicDamage + bonusStyleDamage + homebrewDamage.total;
 
 				let dmgDice = item.dmg1 || "1";
 				if (isMonkWeapon) {
@@ -1338,6 +1539,7 @@ class _CharSheetDerivedBuilder {
 					isProf ? `Proficiency ${UiUtil.intToBonus(pb)}` : "Not proficient",
 					bonusMagicAttack ? `Magic ${UiUtil.intToBonus(bonusMagicAttack)}` : null,
 					bonusStyleAttack ? `Archery ${UiUtil.intToBonus(bonusStyleAttack)}` : null,
+					...homebrewAttack.breakdown,
 				].filter(Boolean);
 
 				out.push({
@@ -1360,9 +1562,9 @@ class _CharSheetDerivedBuilder {
 			out.push({
 				name: "Unarmed Strike",
 				isItem: false,
-				attackBonus: abilityMods[ab] + pb,
-				attackBreakdown: [`${Parser.attAbvToFull(ab)} ${UiUtil.intToBonus(abilityMods[ab])}`, `Proficiency ${UiUtil.intToBonus(pb)}`],
-				damage: this._getDamageString(dice, abilityMods[ab]),
+				attackBonus: abilityMods[ab] + pb + homebrewAttack.total,
+				attackBreakdown: [`${Parser.attAbvToFull(ab)} ${UiUtil.intToBonus(abilityMods[ab])}`, `Proficiency ${UiUtil.intToBonus(pb)}`, ...homebrewAttack.breakdown],
+				damage: this._getDamageString(dice, abilityMods[ab] + homebrewDamage.total),
 				damageType: "bludgeoning",
 			});
 		}
@@ -1397,7 +1599,50 @@ class _CharSheetDerivedBuilder {
 				});
 			});
 
+		out.push(...this._getCustomAttacks({abilityMods, pb, spellcasting, homebrewAttack, homebrewDamage}));
+
 		return out;
+	}
+
+	/** Homebrew attacks typed in by the player, e.g. a natural weapon or a signature move. */
+	_getCustomAttacks ({abilityMods, pb, spellcasting, homebrewAttack, homebrewDamage}) {
+		return (this._state.customAttacks || [])
+			.filter(Boolean)
+			.map(atk => {
+				let ab = atk.ability;
+				if (ab === CharSheetHomebrew.ATTACK_ABILITY_FINESSE) ab = abilityMods.dex > abilityMods.str ? "dex" : "str";
+				const isSpell = ab === CharSheetHomebrew.ATTACK_ABILITY_SPELL;
+				if (isSpell) ab = spellcasting.casters[0]?.ability || spellcasting.otherAbilities[0]?.ability || null;
+				const abMod = Parser.ABIL_ABVS.includes(ab) ? abilityMods[ab] : 0;
+
+				const bonusMisc = Number(atk.attackBonus) || 0;
+				// Spell attacks get spell attack bonuses (from items and homebrew) rather than weapon ones
+				const bonusOther = isSpell
+					? (spellcasting.casters[0]?.attackBonus ?? spellcasting.otherAbilities[0]?.attackBonus ?? (pb + abMod)) - pb - abMod
+					: homebrewAttack.total;
+
+				const attackBreakdown = [
+					Parser.ABIL_ABVS.includes(ab) ? `${Parser.attAbvToFull(ab)} ${UiUtil.intToBonus(abMod)}` : null,
+					atk.isProficient ? `Proficiency ${UiUtil.intToBonus(pb)}` : null,
+					bonusMisc ? `Bonus ${UiUtil.intToBonus(bonusMisc)}` : null,
+					...(isSpell ? (bonusOther ? [`Other ${UiUtil.intToBonus(bonusOther)}`] : []) : homebrewAttack.breakdown),
+				].filter(Boolean);
+
+				const damageBonus = (atk.isAddAbilityToDamage ? abMod : 0) + (isSpell ? 0 : homebrewDamage.total);
+				const dice = `${atk.damage || ""}`.trim();
+
+				return {
+					name: atk.name || "Custom attack",
+					customId: atk.id,
+					isCustom: true,
+					attackBonus: abMod + (atk.isProficient ? pb : 0) + bonusMisc + bonusOther,
+					attackBreakdown,
+					damage: dice ? this._getDamageString(dice, damageBonus) : (damageBonus ? `${damageBonus}` : null),
+					damageType: atk.damageType || null,
+					range: atk.range || null,
+					notes: atk.notes || "",
+				};
+			});
 	}
 
 	_getDieAverage (dice) {
@@ -1410,6 +1655,92 @@ class _CharSheetDerivedBuilder {
 		if (!bonus) return `${dice}`;
 		if (`${dice}` === "1") return `${Math.max(1, 1 + bonus)}`;
 		return `${dice}${UiUtil.intToBonus(bonus)}`;
+	}
+
+	// endregion
+
+	/* -------------------------------------------- */
+
+	// region Resources
+
+	_getResources ({abilityMods, pb}) {
+		const out = [];
+		const raceSource = this._race?.source || null;
+		const featNames = new Set(this._feats.map(it => it.feat.name.toLowerCase()));
+		const hasFeature = name => this._hasFeature(name);
+		const getValue = CharSheetResources.getValue.bind(CharSheetResources);
+
+		CharSheetResources.DEFINITIONS.forEach(def => {
+			let metas;
+			if (def.featName) {
+				if (!featNames.has(def.featName.toLowerCase())) return;
+				const feat = this._feats.find(it => it.feat.name.toLowerCase() === def.featName.toLowerCase()).feat;
+				metas = [{classMeta: null, tag: `{@feat ${feat.name}|${feat.source}}`, sourceLabel: "Feat"}];
+			} else {
+				const features = this._features.filter(f => f.name.toLowerCase() === def.feature.toLowerCase());
+				if (!features.length) return;
+				if (def.className) {
+					metas = features
+						.map(f => ({f, classMeta: this._classMetas.find(m => m.id === f.classId)}))
+						.filter(({classMeta}) => classMeta?.cls.name.toLowerCase() === def.className.toLowerCase())
+						.filter(({classMeta}, i, arr) => arr.findIndex(it => it.classMeta === classMeta) === i)
+						.map(({f, classMeta}) => ({classMeta, tag: f.tag, entry: f.entry, sourceLabel: `${classMeta.cls.name} ${classMeta.level}`}));
+				} else {
+					const f = features[0];
+					metas = [{classMeta: null, tag: f.tag, entry: f.entry, sourceLabel: f.sourceLabel}];
+				}
+			}
+
+			metas.forEach(({classMeta, tag, entry, sourceLabel}) => {
+				const ctx = {classLevel: classMeta?.level ?? this._totalLevel, totalLevel: this._totalLevel, abilityMods, pb, hasFeature, raceSource};
+				const max = def.tableCol
+					? CharSheetResources.getClassTableNumber({cls: classMeta?.cls, level: ctx.classLevel, colLabel: def.tableCol})
+					: getValue(def.uses, ctx);
+				if (!max) return;
+				out.push(this._getResourceMeta({
+					id: classMeta ? `class:${classMeta.id}:${def.id}` : def.id,
+					name: def.name,
+					max,
+					recharge: getValue(def.recharge, ctx),
+					die: getValue(def.die, ctx) || null,
+					isPool: !!def.isPool,
+					tag,
+					entry,
+					sourceLabel,
+				}));
+			});
+		});
+
+		// Spells which can be cast a number of times per day, e.g. a tiefling's Hellish Rebuke
+		this._spellsGranted.forEach(granted => {
+			const meta = CharSheetResources.getSpellRechargeMeta(granted.recharge);
+			if (!meta) return;
+			const spell = this._data.getSpell(granted.uid);
+			if (!spell) return;
+			const id = `spell:${granted.uid}:${granted.sourceLabel}`;
+			if (out.some(it => it.id === id)) return;
+			out.push(this._getResourceMeta({id, name: spell.name, max: meta.uses, recharge: meta.recharge, tag: `{@spell ${spell.name}|${spell.source}}`, sourceLabel: granted.sourceLabel}));
+		});
+
+		(this._state.customFeatures || []).forEach(feature => {
+			const max = Math.round(Number(feature?.uses));
+			if (!(max > 0)) return;
+			out.push(this._getResourceMeta({
+				id: `custom:${feature.id}`,
+				name: feature.name || "Custom feature",
+				max,
+				recharge: feature.recharge || CharSheetResources.RECHARGE_LONG,
+				entry: feature.text ? {type: "entries", name: feature.name, entries: [feature.text]} : null,
+				sourceLabel: "Homebrew",
+			}));
+		});
+
+		return out;
+	}
+
+	_getResourceMeta ({id, max, ...rest}) {
+		const spent = max === Infinity ? 0 : Math.max(0, Math.min(max, Math.round(Number(this._state.resourcesSpent?.[id] || 0))));
+		return {id, max, spent, remaining: max - spent, ...rest};
 	}
 
 	// endregion

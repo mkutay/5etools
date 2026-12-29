@@ -1,6 +1,8 @@
 import {CharSheetConsts} from "./charsheet-consts.js";
 import {CharSheetCalc} from "./charsheet-calc.js";
 import {CharSheetUiUtil} from "./charsheet-ui-util.js";
+import {CharSheetEquipmentUtil} from "./charsheet-equipment.js";
+import {CharSheetResources} from "./charsheet-resources.js";
 import {CharSheetUiBuild} from "./charsheet-ui-build.js";
 import {CharSheetUiStats} from "./charsheet-ui-stats.js";
 import {CharSheetUiSpells} from "./charsheet-ui-spells.js";
@@ -26,6 +28,7 @@ export class CharSheetUi extends BaseComponent {
 		"spellSlotsSpent",
 		"pactSlotsSpent",
 		"arcanumSpent",
+		"startingEquipmentAdded",
 		"personalityTraits",
 		"ideals",
 		"bonds",
@@ -113,7 +116,15 @@ export class CharSheetUi extends BaseComponent {
 			initiativeBonusMisc: 0,
 			speedBonusMisc: 0,
 
+			customModifiers: [],
+			customFeatures: [],
+			customAttacks: [],
+
+			resourcesSpent: {},
+
 			items: [],
+			// The class/background ("name|source") whose starting equipment has been added, to avoid adding it twice
+			startingEquipmentAdded: {class: null, background: null},
 			currency: Object.fromEntries(Parser.COIN_ABVS.map(it => [it, 0])),
 
 			spells: [],
@@ -173,6 +184,13 @@ export class CharSheetUi extends BaseComponent {
 	getDefaultSaveableState () { return {state: this._getDefaultState()}; }
 
 	getCharacterName () { return this._state.name; }
+
+	/** A copy of the character's state, e.g. to preview a change with `CharSheetCalc` before making it. */
+	getStateCopy () { return MiscUtil.copyFast(this.__state); }
+
+	getDerivedCopy () { return MiscUtil.copyFast(this.__derived); }
+
+	getData () { return this._data; }
 
 	render (parent) {
 		parent.vee.empty();
@@ -785,14 +803,34 @@ export class CharSheetUi extends BaseComponent {
 		else if (successes >= 3) JqueryUtil.doToast({type: "success", content: "Three successful death saving throws. The character is stable."});
 	}
 
-	/** A short rest restores pact magic slots. Hit dice are spent separately, from the "Hit Dice" box. */
+	setResourceSpent (id, spent) {
+		this._state.resourcesSpent = {...this._state.resourcesSpent, [id]: Math.max(0, Math.round(spent))};
+	}
+
+	/** Spent resources which are restored by a rest of the given kind. */
+	_getResourcesSpentAfterRest ({isLong}) {
+		const recharged = new Set(
+			(this._derived.resources || [])
+				.filter(it => it.recharge === CharSheetResources.RECHARGE_SHORT || (isLong && it.recharge === CharSheetResources.RECHARGE_LONG))
+				.map(it => it.id),
+		);
+		return Object.fromEntries(Object.entries(this._state.resourcesSpent || {}).filter(([id]) => !recharged.has(id)));
+	}
+
+	/** A short rest restores pact magic slots and short-rest features. Hit dice are spent separately, from the "Hit Dice" box. */
 	doShortRest () {
-		this._state.pactSlotsSpent = 0;
+		const cntResources = (this._derived.resources || []).filter(it => it.recharge === CharSheetResources.RECHARGE_SHORT && it.spent).length;
+		this._proxyAssignSimple("state", {
+			pactSlotsSpent: 0,
+			resourcesSpent: this._getResourcesSpentAfterRest({isLong: false}),
+		});
+		const restored = [
+			this._derived.spellcasting?.pact ? "Pact Magic slots" : null,
+			cntResources ? "short-rest features" : null,
+		].filter(Boolean);
 		JqueryUtil.doToast({
 			type: "success",
-			content: this._derived.spellcasting?.pact
-				? "Short rest taken. Pact Magic slots restored. Spend hit dice from the Hit Dice box to heal."
-				: "Short rest taken. Spend hit dice from the Hit Dice box to heal.",
+			content: `Short rest taken.${restored.length ? ` ${restored.join(" and ").uppercaseFirst()} restored.` : ""} Spend hit dice from the Hit Dice box to heal.`,
 		});
 	}
 
@@ -800,7 +838,7 @@ export class CharSheetUi extends BaseComponent {
 	async pDoLongRest () {
 		if (!await InputUiUtil.pGetUserBoolean({
 			title: "Long Rest",
-			htmlDescription: "Regain all hit points, all spell slots, and up to half of your total hit dice?",
+			htmlDescription: "Regain all hit points, spell slots, and limited-use features, and up to half of your total hit dice?",
 			textYes: "Take a Long Rest",
 			textNo: "Cancel",
 		})) return;
@@ -820,10 +858,146 @@ export class CharSheetUi extends BaseComponent {
 			spellSlotsSpent: {},
 			pactSlotsSpent: 0,
 			arcanumSpent: {},
+			resourcesSpent: this._getResourcesSpentAfterRest({isLong: true}),
 			deathSaveSuccesses: 0,
 			deathSaveFailures: 0,
 		});
-		JqueryUtil.doToast({type: "success", content: "Long rest taken. Hit points, spell slots, and hit dice restored."});
+		JqueryUtil.doToast({type: "success", content: "Long rest taken. Hit points, spell slots, hit dice, and features restored."});
+	}
+
+	// endregion
+
+	/* -------------------------------------------- */
+
+	// region Level up
+
+	/**
+	 * The state after gaining a level in a class.
+	 * @param classId
+	 * @param [hpRoll] The hit die roll for the new level, if hit points are rolled.
+	 */
+	getStateLevelledUp ({classId, hpRoll = null}) {
+		const state = this.getStateCopy();
+		const levelTotal = state.classes.map(it => it.level).sum();
+		if (levelTotal >= CharSheetConsts.LEVEL_MAX) return state;
+		state.classes = state.classes.map(it => {
+			if (it.id !== classId) return it;
+			const level = it.level + 1;
+			const hpRolls = {...(it.hpRolls || {})};
+			if (hpRoll != null) hpRolls[level] = hpRoll;
+			return {...it, level, hpRolls};
+		});
+		return state;
+	}
+
+	doLevelUp ({classId, hpRoll = null}) {
+		const nxt = this.getStateLevelledUp({classId, hpRoll});
+		this._proxyAssignSimple("state", {classes: nxt.classes});
+	}
+
+	// endregion
+
+	/* -------------------------------------------- */
+
+	// region Homebrew
+
+	static _CUSTOM_PROPS = new Set(["customModifiers", "customFeatures", "customAttacks"]);
+
+	/** Add or replace (by `id`) a homebrew modifier/feature/attack. */
+	setCustomEntry (prop, entry) {
+		if (!this.constructor._CUSTOM_PROPS.has(prop)) throw new Error(`Unknown homebrew prop "${prop}"`);
+		const list = [...(this._state[prop] || [])];
+		const ix = list.findIndex(it => it.id === entry.id);
+		if (~ix) list[ix] = entry;
+		else list.push(entry);
+		this._state[prop] = list;
+	}
+
+	removeCustomEntry (prop, id) {
+		if (!this.constructor._CUSTOM_PROPS.has(prop)) throw new Error(`Unknown homebrew prop "${prop}"`);
+		this._proxyAssignSimple("state", {
+			[prop]: (this._state[prop] || []).filter(it => it.id !== id),
+			// A homebrew feature's uses go with it
+			...(prop === "customFeatures" ? {resourcesSpent: Object.fromEntries(Object.entries(this._state.resourcesSpent || {}).filter(([k]) => k !== `custom:${id}`))} : {}),
+		});
+	}
+
+	toggleCustomModifier (id) {
+		this._state.customModifiers = (this._state.customModifiers || []).map(it => it.id === id ? {...it, isEnabled: it.isEnabled === false} : it);
+	}
+
+	getCustomEntry (prop, id) { return MiscUtil.copyFast((this._state[prop] || []).find(it => it.id === id) || null); }
+
+	/** Add or replace (by `id`) a homebrew item, which lives in the inventory alongside other items. */
+	setCustomItem (itemState) {
+		const items = [...this._state.items];
+		const ix = items.findIndex(it => it.id === itemState.id);
+		if (~ix) items[ix] = {...items[ix], ...itemState};
+		else items.push(itemState);
+		this._state.items = items;
+	}
+
+	getItemState (id) { return MiscUtil.copyFast(this._state.items.find(it => it.id === id) || null); }
+
+	/** Add or replace (by `id`) a homebrew spell. */
+	setCustomSpell (spellState) {
+		const spells = [...this._state.spells];
+		const ix = spells.findIndex(it => it.id === spellState.id);
+		if (~ix) spells[ix] = {...spells[ix], ...spellState};
+		else spells.push(spellState);
+		this._state.spells = spells;
+	}
+
+	getSpellState (id) { return MiscUtil.copyFast(this._state.spells.find(it => it.id === id) || null); }
+
+	// endregion
+
+	/* -------------------------------------------- */
+
+	// region Starting equipment
+
+	/** The starting class (only the first class gets starting equipment; PHB p. 164) and background, with their keys. */
+	getStartingEquipmentSources () {
+		const clsState = this._state.classes[0];
+		const cls = clsState ? this._data.getClass(clsState) : null;
+		const bg = this._state.background ? this._data.getBackground(this._state.background) : null;
+		const getKey = ent => `${ent.name}|${ent.source}`.toLowerCase();
+		return {
+			class: cls?.startingEquipment?.defaultData?.length ? {ent: cls, key: getKey(cls), defaultData: cls.startingEquipment.defaultData, goldAlternative: cls.startingEquipment.goldAlternative} : null,
+			background: bg?.startingEquipment?.length ? {ent: bg, key: getKey(bg), defaultData: bg.startingEquipment} : null,
+		};
+	}
+
+	/** Whether there is starting equipment which has not been added yet. */
+	isStartingEquipmentAvailable () {
+		const sources = this.getStartingEquipmentSources();
+		return ["class", "background"].some(kind => sources[kind] && this._state.startingEquipmentAdded?.[kind] !== sources[kind].key);
+	}
+
+	/**
+	 * @param {Array<object>} resolveds From `CharSheetEquipmentUtil.getResolved`.
+	 * @param {object} added `{class: key, background: key}` for the sources which were added.
+	 * @param {number} [goldCp] Starting gold taken instead of the class' equipment.
+	 */
+	applyStartingEquipment ({resolveds, added, goldCp = 0}) {
+		const itemsBefore = this._state.items;
+		this.addItems(resolveds.flatMap(it => it.items));
+		const items = [...this._state.items];
+		resolveds
+			.flatMap(it => it.customItems)
+			.forEach(({name, quantity, valueCp}) => items.push({id: CryptUtil.uid(), isCustom: true, name, source: "", quantity, weight: 0, valueGp: valueCp / 100, notes: "", isEquipped: false, isAttuned: false}));
+
+		const currencyCp = resolveds.map(it => it.currencyCp).sum() + goldCp;
+		const coins = CharSheetEquipmentUtil.getCoinsFromCp(currencyCp);
+		const currency = {...this._state.currency};
+		Object.entries(coins).forEach(([coin, n]) => currency[coin] = (currency[coin] || 0) + n);
+
+		this._proxyAssignSimple("state", {
+			items,
+			currency,
+			startingEquipmentAdded: {...this._state.startingEquipmentAdded, ...added},
+		});
+		return {cntItems: items.length - itemsBefore.length, currencyCp};
 	}
 
 	// endregion

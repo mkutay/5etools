@@ -17,6 +17,7 @@ export class CharSheetData {
 		this._classes = [];
 		this._spells = [];
 		this._items = [];
+		this._itemGroups = [];
 
 		this._lookups = {};
 
@@ -51,7 +52,7 @@ export class CharSheetData {
 			optionalfeature: this._getLookup(optionalFeatures),
 			class: this._getLookup(classes),
 			spell: this._getLookup(spells),
-			item: this._getLookup(items),
+			item: this._getLookup([...items, ...(this._itemGroups || [])]),
 		};
 	}
 
@@ -112,8 +113,12 @@ export class CharSheetData {
 			...(await Renderer.item.pGetItemsFromPrerelease()),
 			...(await Renderer.item.pGetItemsFromBrew()),
 		];
+		const allowed = all.filter(ent => !ent.inherits && !this._isExcluded({ent, page: UrlUtil.PG_ITEMS, category: ent._isItemGroup ? "itemGroup" : "item"}));
+		// Groups (e.g. "Holy Symbol": an amulet, emblem, or reliquary) are kept for lookups, as starting equipment
+		//   refers to them; they are not items which can be carried.
+		this._itemGroups = allowed.filter(ent => ent._isItemGroup);
 		// Generic variants (e.g. "+1 Weapon") are templates rather than items which can be carried
-		return all.filter(ent => !ent._isItemGroup && !ent.inherits && !this._isExcluded({ent, page: UrlUtil.PG_ITEMS, category: "item"}));
+		return allowed.filter(ent => !ent._isItemGroup);
 	}
 
 	/* -------------------------------------------- */
@@ -147,6 +152,9 @@ export class CharSheetData {
 	getClass (ref) { return this._get({lookupProp: "class", refOrUid: ref}); }
 	getSpell (refOrUid) { return this._get({lookupProp: "spell", refOrUid}); }
 	getItem (ref) { return this._get({lookupProp: "item", refOrUid: ref}); }
+
+	/** All loaded items, e.g. to list the choices for "any martial weapon". */
+	getAllItems () { return this._items; }
 
 	getSubclass (cls, ref) {
 		if (!cls || !ref) return null;

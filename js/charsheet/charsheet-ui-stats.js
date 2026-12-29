@@ -1,5 +1,7 @@
 import {CharSheetConsts} from "./charsheet-consts.js";
 import {CharSheetUiUtil} from "./charsheet-ui-util.js";
+import {CharSheetUiModals} from "./charsheet-ui-modals.js";
+import {CharSheetResources} from "./charsheet-resources.js";
 
 /**
  * The "Character" page; the first page of the printed character sheet.
@@ -36,6 +38,7 @@ export class CharSheetUiStats {
 				</div>
 				<div class="ve-charsheet__col">
 					${this._render_combat()}
+					${this._render_resources()}
 					${this._render_attacks()}
 					${this._render_equipment()}
 				</div>
@@ -87,10 +90,15 @@ export class CharSheetUiStats {
 		const getBtnEdit = (title, fn) => CharSheetUiUtil.getBtnIcon({icon: "glyphicon glyphicon-pencil", title, clazz: "ve-btn-default ve-btn-xxs ve-ml-1"})
 			.vee.onn("click", () => fn());
 
+		const btnLevelUp = CharSheetUiUtil.getBtnIcon({icon: "glyphicon glyphicon-arrow-up", title: "Level up", clazz: "ve-btn-primary ve-btn-xxs ve-ml-1"})
+			.vee.onn("click", () => CharSheetUiModals.pDoLevelUp({ui: this._parent}));
 		const hkClass = () => {
+			btnLevelUp.disabled = this._derived.totalLevel >= CharSheetConsts.LEVEL_MAX && !!this._state.classes.length;
+			btnLevelUp.title = this._state.classes.length ? "Level up" : "Choose a class";
 			dispClass.vee.empty().vee.appends(veT`<div class="ve-flex-v-center ve-w-100">
 				<span class="ve-charsheet__attr-text" title="${this._derived.classSummary.qq()}">${this._derived.classSummary ? this._derived.classSummary.qq() : `<span class="ve-muted">\u2014</span>`}</span>
 				${getBtnEdit("Change class/level (Build tab)", () => this._parent.setActiveTab("build", {focus: "class"}))}
+				${btnLevelUp}
 			</div>`);
 		};
 		this._addHookDerived("classSummary", hkClass);
@@ -320,6 +328,7 @@ export class CharSheetUiStats {
 				`<div><b>Languages:</b> ${getList(languages)}</div>`,
 				senses.length ? `<div><b>Senses:</b> ${senses.join(", ").qq()}</div>` : null,
 				defenses.resist.length ? `<div><b>Resistances:</b> ${defenses.resist.map(it => it.toTitleCase()).join(", ").qq()}</div>` : null,
+				defenses.vulnerable?.length ? `<div><b>Vulnerabilities:</b> ${defenses.vulnerable.map(it => it.toTitleCase()).join(", ").qq()}</div>` : null,
 				defenses.immune.length ? `<div><b>Immunities:</b> ${defenses.immune.map(it => it.toTitleCase()).join(", ").qq()}</div>` : null,
 				defenses.conditionImmune.length ? `<div><b>Condition Immunities:</b> ${defenses.conditionImmune.map(it => it.toTitleCase()).join(", ").qq()}</div>` : null,
 			];
@@ -515,7 +524,14 @@ export class CharSheetUiStats {
 			this._derived.attacks.forEach(atk => {
 				const htmlName = atk.isItem
 					? CharSheetUiUtil.getEntityLinkHtml({tag: "item", name: atk.name, source: atk.source})
-					: atk.isSpell ? CharSheetUiUtil.getEntityLinkHtml({tag: "spell", name: atk.name, source: atk.source}) : atk.name.qq();
+					: atk.isSpell ? CharSheetUiUtil.getEntityLinkHtml({tag: "spell", name: atk.name, source: atk.source}) : null;
+				const eleName = htmlName
+					|| (atk.isCustom
+						? veT`<span class="ve-flex-v-center">
+							${veT`<button class="ve-charsheet__link-btn" title="${CharSheetUiUtil.getTitle([atk.notes, atk.range ? `Range ${atk.range}` : null, "Homebrew attack (click to edit)"]).qq()}">${atk.name.qq()}</button>`.vee.onn("click", () => this._pEditCustomAttack(atk.customId))}
+							${CharSheetUiUtil.getBtnIcon({icon: "glyphicon glyphicon-trash", title: `Remove ${atk.name}`, clazz: "ve-charsheet__remove ve-btn-xxs ve-ml-1"}).vee.onn("click", () => this._parent.removeCustomEntry("customAttacks", atk.customId))}
+						</span>`
+						: atk.name.qq());
 
 				const eleAttack = atk.attackBonus != null
 					? veT`<button class="ve-charsheet__rollable ve-charsheet__attack-btn" title="${CharSheetUiUtil.getTitle([...(atk.attackBreakdown || []), atk.range ? `Range ${atk.range} ft.` : null, "", CharSheetUiUtil.getRollHint()]).qq()}">${UiUtil.intToBonus(atk.attackBonus)}</button>`
@@ -526,10 +542,10 @@ export class CharSheetUiStats {
 					.vee.onn("click", evt => CharSheetUiUtil.pRollDamage({evt, rollerName: this._getRollerName(), label: `${atk.name} Damage`, dice}));
 
 				wrpRows.vee.appends(veT`<div class="ve-charsheet__attack-row">
-					<div class="ve-charsheet__attack-name">${htmlName}</div>
+					<div class="ve-charsheet__attack-name">${eleName}</div>
 					<div class="ve-text-center">${eleAttack}</div>
 					<div class="ve-flex-v-center ve-flex-wrap">
-						${getBtnDamage(atk.damage)}
+						${atk.damage ? getBtnDamage(atk.damage) : `<span class="ve-muted">\u2014</span>`}
 						${atk.damageAlt ? veT`<span class="ve-muted ve-mx-1">/</span>` : null}
 						${atk.damageAlt ? getBtnDamage(atk.damageAlt, "Two-handed (versatile)") : null}
 						<span class="ve-ml-1 ve-small">${(atk.damageType || "").qq()}</span>
@@ -540,8 +556,12 @@ export class CharSheetUiStats {
 		this._addHookDerived("attacks", hk);
 		hk();
 
+		const btnAddCustom = CharSheetUiUtil.getBtnIcon({icon: "glyphicon glyphicon-plus", title: "Add a homebrew attack, e.g. a natural weapon", clazz: "ve-btn-default ve-btn-xxs", text: "Custom"})
+			.vee.onn("click", () => this._pEditCustomAttack(null));
+
 		return CharSheetUiUtil.getBox({
 			label: "Attacks &amp; Spellcasting",
+			eleControls: btnAddCustom,
 			body: veT`<div class="ve-flex-col">
 				<div class="ve-charsheet__attack-row ve-charsheet__attack-head"><div>Name</div><div class="ve-text-center">To Hit</div><div>Damage / Type</div></div>
 				${wrpRows}
@@ -592,10 +612,17 @@ export class CharSheetUiStats {
 
 		const btnAdd = veT`<button class="ve-btn ve-btn-xs ve-btn-default no-print"><span class="glyphicon glyphicon-plus"></span> Add Items</button>`
 			.vee.onn("click", () => this._parent.pAddItems());
+		const btnAddCustom = CharSheetUiUtil.getBtnIcon({icon: "glyphicon glyphicon-pencil", title: "Add a homebrew item which is not in the item list", clazz: "ve-btn-default ve-btn-xs", text: "Custom"})
+			.vee.onn("click", () => this._pEditCustomItem(null));
+		const btnStarting = veT`<button class="ve-btn ve-btn-xs ve-btn-primary no-print" title="Add the starting equipment from your class and background"><span class="glyphicon glyphicon-briefcase"></span> Starting Equipment</button>`
+			.vee.onn("click", () => CharSheetUiModals.pDoStartingEquipment({ui: this._parent}));
+		const hkStarting = () => btnStarting.vee.toggle(this._parent.isStartingEquipmentAvailable());
+		["classes", "background", "startingEquipmentAdded"].forEach(prop => this._parent._addHookBase(prop, hkStarting));
+		hkStarting();
 
 		return CharSheetUiUtil.getBox({
 			label: "Equipment",
-			eleControls: btnAdd,
+			eleControls: veT`<div class="ve-flex-v-center ve-charsheet__box-controls">${btnStarting}${btnAdd}${btnAddCustom}</div>`,
 			body: veT`<div class="ve-flex-col">
 				<div class="ve-charsheet__inventory">
 					${wrpCurrency}
@@ -608,6 +635,8 @@ export class CharSheetUiStats {
 	}
 
 	_render_equipment_row (itemState) {
+		if (itemState.isCustom) return this._render_equipment_rowCustom(itemState);
+
 		const item = this._data.getItem(itemState);
 
 		const isEquippable = item && (item.weapon || item.armor || ["LA", "MA", "HA", "S", "M", "R"].includes(item.type?.split("|")[0]) || item.reqAttune || item.bonusAc || item.ability);
@@ -637,6 +666,126 @@ export class CharSheetUiStats {
 			<div class="ve-charsheet__item-name">${htmlName}</div>
 			${iptQty}
 			${btnRemove}
+		</div>`;
+	}
+
+	_render_equipment_rowCustom (itemState) {
+		const iptQty = veT`<input class="ve-form-control ve-input-xs ve-text-center ve-charsheet__ipt-qty" title="Quantity">`;
+		iptQty.vee.val(itemState.quantity ?? 1);
+		iptQty.vee.onn("change", () => {
+			const n = Math.round(Number(iptQty.vee.val()));
+			if (isNaN(n)) return iptQty.vee.val(itemState.quantity ?? 1);
+			this._parent.setItemQuantity(itemState.id, n);
+		});
+		const btnRemove = CharSheetUiUtil.getBtnRemove(`Remove ${itemState.name}`)
+			.vee.onn("click", () => this._parent.removeItem(itemState.id));
+		const title = CharSheetUiUtil.getTitle([
+			itemState.notes,
+			itemState.weight ? `${itemState.weight} lb.` : null,
+			itemState.valueGp ? `${itemState.valueGp} gp` : null,
+			"Homebrew item (click to edit)",
+		]);
+		const btnName = veT`<button class="ve-charsheet__link-btn" title="${title.qq()}">${(itemState.name || "Custom item").qq()}</button>`
+			.vee.onn("click", () => this._pEditCustomItem(itemState.id));
+
+		return veT`<div class="ve-charsheet__item-row">
+			<div class="ve-flex-v-center no-print"><span class="ve-charsheet__item-toggle-spacer"></span><span class="ve-charsheet__item-toggle-spacer"></span></div>
+			<div class="ve-charsheet__item-name">${btnName} <span class="ve-charsheet__tag-homebrew" title="Homebrew">HB</span></div>
+			${iptQty}
+			${btnRemove}
+		</div>`;
+	}
+
+	// endregion
+
+	/* -------------------------------------------- */
+
+	// region Homebrew
+
+	async _pEditCustomAttack (id) {
+		const attack = id ? this._parent.getCustomEntry("customAttacks", id) : null;
+		const edited = await CharSheetUiModals.pEditAttack({attack});
+		if (edited) this._parent.setCustomEntry("customAttacks", edited);
+	}
+
+	async _pEditCustomItem (id) {
+		const itemState = id ? this._parent.getItemState(id) : null;
+		const edited = await CharSheetUiModals.pEditItem({itemState});
+		if (edited) this._parent.setCustomItem(edited);
+	}
+
+	async _pEditCustomFeature (id) {
+		const feature = id ? this._parent.getCustomEntry("customFeatures", id) : null;
+		const edited = await CharSheetUiModals.pEditFeature({feature});
+		if (edited) this._parent.setCustomEntry("customFeatures", edited);
+	}
+
+	// endregion
+
+	/* -------------------------------------------- */
+
+	// region Resources
+
+	_render_resources () {
+		const wrpRows = veT`<div class="ve-flex-col"></div>`;
+		const box = CharSheetUiUtil.getBox({label: "Limited Uses", body: wrpRows, clazz: "ve-charsheet__resources"});
+
+		const hk = () => {
+			const resources = this._derived.resources || [];
+			wrpRows.vee.empty();
+			resources.forEach(res => wrpRows.vee.appends(this._render_resourceRow(res)));
+			box.vee.toggle(!!resources.length);
+		};
+		this._addHookDerived("resources", hk);
+		hk();
+
+		return box;
+	}
+
+	_render_resourceRow (res) {
+		// Show the resource's own name (e.g. "Superiority Dice") for the feature which grants it (e.g. "Combat Superiority")
+		const tag = res.tag && !res.tag.startsWith("{@spell ") ? res.tag.replace(/\}$/, `|${res.name}}`) : res.tag;
+		const htmlName = CharSheetUiUtil.getFeatureHtml({name: res.name, tag, entry: res.entry});
+		const rechargeAbv = CharSheetResources.RECHARGE_TO_ABV[res.recharge] || "";
+		const rechargeFull = CharSheetResources.RECHARGE_TO_FULL[res.recharge];
+		const title = CharSheetUiUtil.getTitle([res.sourceLabel, rechargeFull ? `Recharges: ${rechargeFull.toLowerCase()}` : null]);
+
+		let eleUses;
+		if (res.max === Infinity) {
+			eleUses = veT`<span class="ve-charsheet__resource-unlimited" title="Unlimited">\u221E</span>`;
+		} else if (res.max <= CharSheetResources.BUBBLE_MAX && !res.isPool) {
+			// Filled bubbles are the uses remaining
+			const bubbles = [...new Array(res.max)].map((_, i) => {
+				const isAvailable = i < res.remaining;
+				return CharSheetUiUtil.getBubble({isActive: isAvailable, clazz: "ve-clickable ve-charsheet__bubble--resource", title: `${isAvailable ? "Available" : "Used"} (click to ${isAvailable ? "use" : "regain"})`})
+					.vee.onn("click", () => this._parent.setResourceSpent(res.id, isAvailable ? res.max - i : res.max - i - 1));
+			});
+			eleUses = veT`<div class="ve-flex-v-center ve-flex-wrap">${bubbles}</div>`;
+		} else {
+			const btnDown = veT`<button class="ve-btn ve-btn-xxs ve-btn-default no-print" title="Use one" ${res.remaining > 0 ? "" : "disabled"}>\u2212</button>`
+				.vee.onn("click", () => this._parent.setResourceSpent(res.id, res.spent + 1));
+			const btnUp = veT`<button class="ve-btn ve-btn-xxs ve-btn-default no-print" title="Regain one" ${res.spent > 0 ? "" : "disabled"}>+</button>`
+				.vee.onn("click", () => this._parent.setResourceSpent(res.id, res.spent - 1));
+			const ipt = veT`<input class="ve-form-control ve-input-xs ve-text-center ve-charsheet__resource-ipt" inputmode="numeric" title="Remaining" aria-label="${res.name.qq()} remaining">`;
+			ipt.value = res.remaining;
+			ipt.addEventListener("change", () => {
+				const n = Math.round(Number(ipt.value));
+				if (!Number.isFinite(n)) return ipt.value = res.remaining;
+				this._parent.setResourceSpent(res.id, res.max - Math.max(0, Math.min(res.max, n)));
+			});
+			eleUses = veT`<div class="ve-flex-v-center">${btnDown}${ipt}<span class="ve-small ve-mx-1">/ ${res.max}</span>${btnUp}</div>`;
+		}
+
+		const btnDie = res.die
+			? veT`<button class="ve-charsheet__rollable ve-charsheet__resource-die" title="Roll ${res.die}">${res.die}</button>`
+				.vee.onn("click", () => CharSheetUiUtil.pRoll({rollerName: this._getRollerName(), label: res.name, toRoll: `1${res.die}`}))
+			: null;
+
+		return veT`<div class="ve-charsheet__resource-row" title="${title.qq()}">
+			<div class="ve-charsheet__resource-name">${htmlName}</div>
+			${btnDie}
+			${eleUses}
+			<span class="ve-charsheet__resource-recharge">${rechargeAbv}</span>
 		</div>`;
 	}
 
@@ -704,29 +853,44 @@ export class CharSheetUiStats {
 				{name: "Class Features", features: []},
 				{name: "Background Feature", features: []},
 				{name: "Feats", features: []},
+				{name: "Homebrew", features: []},
 			];
 			this._derived.features.forEach(f => {
+				if (f.customId) return groups[4].features.push(f);
 				if (f.tag?.startsWith("{@feat ")) return groups[3].features.push(f);
 				if (f.tag) return groups[1].features.push(f);
 				if (f.sourceLabel?.startsWith("Background:")) return groups[2].features.push(f);
 				groups[0].features.push(f);
 			});
 
-			wrpList.vee.html(
-				groups
-					.filter(it => it.features.length)
-					.map(({name, features}) => `<div class="ve-charsheet__features-group">
+			wrpList.vee.empty();
+			groups
+				.filter(it => it.features.length)
+				.forEach(({name, features}) => {
+					const rows = features.map(f => {
+						if (!f.customId) return veT`<div class="ve-charsheet__feature ${f.isSub ? "ve-charsheet__feature--sub" : ""}">${CharSheetUiUtil.getFeatureHtml(f)} <span class="ve-muted ve-small">${(f.sourceLabel || "").qq()}</span></div>`;
+
+						const btnEdit = CharSheetUiUtil.getBtnIcon({icon: "glyphicon glyphicon-pencil", title: `Edit ${f.name}`, clazz: "ve-btn-default ve-btn-xxs ve-ml-auto"})
+							.vee.onn("click", () => this._pEditCustomFeature(f.customId));
+						const btnRemove = CharSheetUiUtil.getBtnIcon({icon: "glyphicon glyphicon-trash", title: `Remove ${f.name}`, clazz: "ve-charsheet__remove ve-btn-xxs ve-ml-1"})
+							.vee.onn("click", () => this._parent.removeCustomEntry("customFeatures", f.customId));
+						return veT`<div class="ve-charsheet__feature ve-flex-v-center">${CharSheetUiUtil.getFeatureHtml(f)}${btnEdit}${btnRemove}</div>`;
+					});
+					wrpList.vee.appends(veT`<div class="ve-charsheet__features-group">
 						<div class="ve-charsheet__features-head">${name}</div>
-						${features.map(f => `<div class="ve-charsheet__feature ${f.isSub ? "ve-charsheet__feature--sub" : ""}">${CharSheetUiUtil.getFeatureHtml(f)} <span class="ve-muted ve-small">${(f.sourceLabel || "").qq()}</span></div>`).join("")}
-					</div>`)
-					.join(""),
-			);
+						${rows}
+					</div>`);
+				});
 		};
 		this._addHookDerived("features", hk);
 		hk();
 
+		const btnAddCustom = CharSheetUiUtil.getBtnIcon({icon: "glyphicon glyphicon-plus", title: "Add a homebrew feature, e.g. a boon from your DM", clazz: "ve-btn-default ve-btn-xxs", text: "Custom"})
+			.vee.onn("click", () => this._pEditCustomFeature(null));
+
 		return CharSheetUiUtil.getBox({
 			label: "Features &amp; Traits",
+			eleControls: btnAddCustom,
 			body: veT`<div class="ve-flex-col">
 				${wrpList}
 				${CharSheetUiUtil.getTextarea(this._parent, "notesFeatures", {placeholder: "Other features"})}

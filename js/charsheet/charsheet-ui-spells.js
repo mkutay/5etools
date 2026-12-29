@@ -1,4 +1,5 @@
 import {CharSheetUiUtil} from "./charsheet-ui-util.js";
+import {CharSheetUiModals} from "./charsheet-ui-modals.js";
 
 /**
  * The "Spells" page; the spellcasting page of the printed character sheet.
@@ -94,13 +95,15 @@ export class CharSheetUiSpells {
 
 		const btnAddAny = veT`<button class="ve-btn ve-btn-xs ve-btn-default no-print"><span aria-hidden="true" class="glyphicon glyphicon-plus"></span> ${casters.length ? "Add Any Spell" : "Add Spells"}</button>`
 			.vee.onn("click", () => this._parent.pAddSpells());
+		const btnAddCustom = CharSheetUiUtil.getBtnIcon({icon: "glyphicon glyphicon-pencil", title: "Add a homebrew spell which is not in the spell list", clazz: "ve-btn-default ve-btn-xs", text: "Custom Spell"})
+			.vee.onn("click", () => this._pEditCustomSpell(null));
 
 		wrp.vee.appends(veT`<div class="ve-flex-col">
 			${rows}
 			${htmlOther}
 			${cntUnassigned ? `<div class="ve-charsheet__banner no-print">Choose a class for ${cntUnassigned === 1 ? "the unlinked spell" : `${cntUnassigned} unlinked spells`} to update class totals.</div>` : null}
 			<div class="ve-charsheet__controls ve-mb-2 no-print">
-				${btnAddAny}
+				<div class="ve-flex-v-center ve-charsheet__box-controls">${btnAddAny}${btnAddCustom}</div>
 				${casters.some(it => it.preparedCount != null) ? `<span class="ve-small ve-muted">Click a spell's circle to prepare it.</span>` : null}
 				${!casters.length && !spells.length ? `<span class="ve-small ve-muted">Spells granted by character features appear here automatically.</span>` : null}
 			</div>
@@ -139,6 +142,19 @@ export class CharSheetUiSpells {
 		if (!sp.classId) sel.classList.add("ve-charsheet__sel-spell-class--unset");
 		sel.vee.onn("change", () => this._parent.setSpellClass(sp.id, sel.value));
 		return sel;
+	}
+
+	_getCustomSpellName (sp) {
+		return veT`<span>
+			${veT`<button class="ve-charsheet__link-btn" title="${CharSheetUiUtil.getTitle([sp.notes, "Homebrew spell (click to edit)"]).qq()}">${sp.name.qq()}</button>`.vee.onn("click", () => this._pEditCustomSpell(sp.id))}
+			<span class="ve-charsheet__tag-homebrew" title="Homebrew">HB</span>
+		</span>`;
+	}
+
+	async _pEditCustomSpell (id) {
+		const spellState = id ? this._parent.getSpellState(id) : null;
+		const edited = await CharSheetUiModals.pEditSpell({spellState});
+		if (edited) this._parent.setCustomSpell(edited);
 	}
 
 	_render_level ({level, spellsAtLevel, slotCount, isPactLevel, pact, isArcanum, isAnyPreparer, casters}) {
@@ -201,7 +217,7 @@ export class CharSheetUiSpells {
 
 			return veT`<div class="ve-charsheet__spell-row">
 				${bubble}
-				<span class="ve-charsheet__spell-name">${CharSheetUiUtil.getEntityLinkHtml({tag: "spell", name: sp.name, source: sp.source})}${tags}</span>
+				<span class="ve-charsheet__spell-name">${sp.isCustom ? this._getCustomSpellName(sp) : CharSheetUiUtil.getEntityLinkHtml({tag: "spell", name: sp.name, source: sp.source})}${tags}</span>
 				${sp.grantLabel ? `<span class="ve-muted ve-small ve-ml-1 ve-charsheet__spell-grant">${sp.grantLabel.qq()}</span>` : null}
 				${selClass}
 				${btnRemove}
