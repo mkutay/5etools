@@ -139,6 +139,41 @@ export class CharSheetHomebrew {
 		return [CharSheetResources.RECHARGE_SHORT, CharSheetResources.RECHARGE_LONG, CharSheetResources.RECHARGE_NONE];
 	}
 
+	static _RE_PREVIEW_REFERENCE = /^\{@(?:spell|item|feat|condition|skill|language|sense|race|class|background|action) [\p{L}\d .'’(),:+/&-]+(?:\|[\w-]+)?\}$/u;
+
+	/** Keep player text literal in the renderer, except for explicit 5etools references in descriptions. */
+	static _getPreviewText (str, {isDescription = false} = {}) {
+		const escape = part => part.qq().replaceAll("{", "&#123;").replaceAll("}", "&#125;");
+		if (!isDescription) return escape(`${str}`);
+
+		return Renderer.splitByTags(str)
+			.map(part => this._RE_PREVIEW_REFERENCE.test(part) ? part : escape(part))
+			.join("");
+	}
+
+	static getPreviewEntry ({name, kind, details = [], text = ""}) {
+		const summary = [`Homebrew ${kind}`, ...details].filter(Boolean).join(" · ");
+		return {
+			type: "entries",
+			name: this._getPreviewText(name),
+			entries: [
+				`{@i ${this._getPreviewText(summary)}}`,
+				...`${text ?? ""}`.split(/\r?\n/).filter(Boolean).map(line => this._getPreviewText(line, {isDescription: true})),
+			],
+		};
+	}
+
+	static getFeatureEntry (feature) {
+		const uses = Math.round(Number(feature.uses));
+		const recharge = CharSheetResources.RECHARGE_TO_FULL[feature.recharge || CharSheetResources.RECHARGE_LONG];
+		return this.getPreviewEntry({
+			name: feature.name || "Custom feature",
+			kind: "feature",
+			details: uses > 0 ? [`${uses} use${uses === 1 ? "" : "s"}`, recharge] : [],
+			text: feature.text || "",
+		});
+	}
+
 	/** Blank entries for the custom content editors. */
 	static getNewModifier () { return {id: CryptUtil.uid(), label: "", target: "ac", value: 1, isEnabled: true}; }
 	static getNewFeature () { return {id: CryptUtil.uid(), name: "", text: "", uses: null, recharge: CharSheetResources.RECHARGE_LONG}; }

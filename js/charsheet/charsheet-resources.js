@@ -16,9 +16,9 @@ export class CharSheetResources {
 		[this.RECHARGE_LONG]: "Long rest",
 		[this.RECHARGE_NONE]: "Does not recharge",
 	};
-	static RECHARGE_TO_ABV = {
-		[this.RECHARGE_SHORT]: "SR",
-		[this.RECHARGE_LONG]: "LR",
+	static RECHARGE_TO_LABEL = {
+		[this.RECHARGE_SHORT]: "Short rest",
+		[this.RECHARGE_LONG]: "Long rest",
 		[this.RECHARGE_NONE]: "",
 	};
 

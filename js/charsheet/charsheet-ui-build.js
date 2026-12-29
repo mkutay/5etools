@@ -184,29 +184,25 @@ export class CharSheetUiBuild {
 	}
 
 	_render_startingEquipment () {
-		const dispStatus = veT`<span class="ve-small"></span>`;
-		const btn = veT`<button class="ve-btn ve-btn-xs ve-btn-default"><span aria-hidden="true" class="glyphicon glyphicon-briefcase"></span> Starting Equipment</button>`
+		const btn = veT`<button class="ve-btn ve-btn-xs ve-btn-default"></button>`
 			.vee.onn("click", () => CharSheetUiModals.pDoStartingEquipment({ui: this._parent}));
+		const row = veT`<div class="ve-charsheet__build-section">
+			<div class="ve-charsheet__build-row">
+				<span>Equipment</span>
+				<div>${btn}</div>
+			</div>
+		</div>`;
 
 		const hk = () => {
 			const sources = this._parent.getStartingEquipmentSources();
-			const isAny = !!(sources.class || sources.background);
+			row.vee.toggle(!!(sources.class || sources.background));
 			const isAvailable = this._parent.isStartingEquipmentAvailable();
-			btn.disabled = !isAny;
-			btn.vee.toggleClass("ve-btn-primary", isAvailable).vee.toggleClass("ve-btn-default", !isAvailable);
-			dispStatus
-				.vee.txt(!isAny ? "Choose a class or background first" : isAvailable ? "Not added yet" : "Added")
-				.vee.toggleClass("ve-muted", !isAvailable);
+			btn.vee.html(`<span aria-hidden="true" class="glyphicon ${isAvailable ? "glyphicon-briefcase" : "glyphicon-ok"}"></span> ${isAvailable ? "Choose Starting Gear" : "Review Starting Gear"}`);
+			btn.title = isAvailable ? "Choose starting equipment from your class and background" : "Review starting equipment or add it again";
 		};
 		["classes", "background", "startingEquipmentAdded"].forEach(prop => this._parent._addHookBase(prop, hk));
 		hk();
-
-		return veT`<div class="ve-charsheet__build-section">
-			<div class="ve-charsheet__build-row">
-				<span>Equipment</span>
-				<div class="ve-charsheet__controls">${btn}${dispStatus}</div>
-			</div>
-		</div>`;
+		return row;
 	}
 
 	/* -------------------------------------------- */
@@ -229,7 +225,7 @@ export class CharSheetUiBuild {
 		this._btnPickClass = this._getBtnPick({label: "Class", isCompact: true, fnClick: () => this._parent.pAddClass()});
 		const btnAdd = veT`<button class="ve-btn ve-btn-xs ve-btn-default" title="Add another class"><span aria-hidden="true" class="glyphicon glyphicon-plus"></span> Multiclass</button>`
 			.vee.onn("click", () => this._parent.pAddClass());
-		const btnLevelUp = veT`<button class="ve-btn ve-btn-xs ve-btn-primary" title="Gain a level, and see what it gives you"><span aria-hidden="true" class="glyphicon glyphicon-arrow-up"></span> Level Up</button>`
+		const btnLevelUp = veT`<button class="ve-btn ve-btn-xs ve-btn-default" title="Preview your next level"><span aria-hidden="true" class="glyphicon glyphicon-arrow-up"></span> Level Up</button>`
 			.vee.onn("click", () => CharSheetUiModals.pDoLevelUp({ui: this._parent}));
 		const controls = veT`<div class="ve-charsheet__controls">
 			<label class="ve-flex-v-center ve-small"><span class="ve-mr-1">Hit points</span>${selHpMethod}</label>
@@ -298,11 +294,9 @@ export class CharSheetUiBuild {
 			: null;
 
 		const htmlName = cls
-			? `${CharSheetUiUtil.getEntityLinkHtml({tag: "class", name: cls.name, source: cls.source})} ${CharSheetUiUtil.getSourceDisplay(cls.source)}`
+			? `${CharSheetUiUtil.getClassLinkHtml(cls)} ${CharSheetUiUtil.getSourceDisplay(cls.source)}`
 			: `${clsState.name.qq()} <span class="ve-muted">(not found; is its source loaded?)</span>`;
-		const htmlSubclass = subclass
-			? Renderer.get().render(`{@class ${cls.name}|${cls.source}|${subclass.shortName || subclass.name}|${subclass.shortName || subclass.name}|${subclass.source}}`)
-			: null;
+		const htmlSubclass = subclass ? CharSheetUiUtil.getClassLinkHtml(cls, subclass) : null;
 
 		return veT`<div class="ve-charsheet__class-row">
 			<div class="ve-charsheet__controls">
@@ -461,7 +455,7 @@ export class CharSheetUiBuild {
 		hk();
 
 		return veT`<tr>
-			<th scope="row"><span class="ve-mobile-xs__hidden">${name}</span><span class="ve-mobile-xs__visible" title="${name}">${ab.toUpperCase()}</span></th>
+			<th scope="row"><span class="ve-mobile-xs__hidden">${Renderer.get().render(`{@quickref ${name}||2}`)}</span><span class="ve-mobile-xs__visible" title="${name}">${Renderer.get().render(`{@quickref ${name}||2||${ab.toUpperCase()}}`)}</span></th>
 			${cellBase}
 			${cellBonus}
 			<td>${iptMisc}</td>
@@ -559,73 +553,67 @@ export class CharSheetUiBuild {
 	// region Homebrew
 
 	_render_homebrew () {
-		const wrpModifiers = veT`<div class="ve-flex-col"></div>`;
-		const wrpFeatures = veT`<div class="ve-flex-col"></div>`;
+		const wrpList = veT`<div class="ve-flex-col"></div>`;
 
-		const hkModifiers = () => {
-			wrpModifiers.vee.empty();
-			const modifiers = this._state.customModifiers || [];
-			if (!modifiers.length) wrpModifiers.vee.appends(veT`<div class="ve-muted ve-small">e.g. "+1 Armor Class" from a magic cloak, or proficiency with thieves' tools from your DM.</div>`);
-			modifiers.forEach(mod => {
-				const cb = veT`<input type="checkbox" title="Enabled (untick to turn the bonus off without removing it)">`;
+		const pEditModifier = async (modifier = null) => {
+			const edited = await CharSheetUiModals.pEditModifier({modifier});
+			if (edited) this._parent.setCustomEntry("customModifiers", edited);
+		};
+		const pEditFeature = async (feature = null) => {
+			const edited = await CharSheetUiModals.pEditFeature({feature});
+			if (edited) this._parent.setCustomEntry("customFeatures", edited);
+		};
+
+		const hk = () => {
+			wrpList.vee.empty();
+			(this._state.customModifiers || []).forEach(mod => {
+				const name = CharSheetHomebrew.getModifierDescription(mod);
+				const cb = veT`<input type="checkbox" aria-label="Enable ${name.qq()}" title="Enable or disable this bonus">`;
 				cb.checked = mod.isEnabled !== false;
 				cb.addEventListener("change", () => this._parent.toggleCustomModifier(mod.id));
-				const btnEdit = veT`<button class="ve-charsheet__link-btn ve-ml-1" title="Edit">${CharSheetHomebrew.getModifierDescription(mod).qq()}</button>`
-					.vee.onn("click", async () => {
-						const edited = await CharSheetUiModals.pEditModifier({modifier: this._parent.getCustomEntry("customModifiers", mod.id)});
-						if (edited) this._parent.setCustomEntry("customModifiers", edited);
-					});
-				const btnRemove = CharSheetUiUtil.getBtnRemove("Remove bonus")
+				const btn = CharSheetUiUtil.getHomebrewButton({
+					name,
+					entry: CharSheetHomebrew.getPreviewEntry({name: mod.label || name, kind: "bonus", details: [mod.label ? name : null, cb.checked ? null : "Disabled"]}),
+					fnEdit: () => pEditModifier(mod),
+				});
+				const btnRemove = CharSheetUiUtil.getBtnRemove(`Remove ${name}`)
 					.vee.onn("click", () => this._parent.removeCustomEntry("customModifiers", mod.id));
-				wrpModifiers.vee.appends(veT`<div class="ve-flex-v-center ve-charsheet__list-row ${mod.isEnabled === false ? "ve-muted" : ""}">
-					${cb}${btnEdit}
-					${mod.label ? `<span class="ve-muted ve-small ve-ml-2">${mod.label.qq()}</span>` : ""}
+				wrpList.vee.appends(veT`<div class="ve-charsheet__list-row ve-flex-v-center">
+					${cb}
+					<div>${btn} ${mod.label ? `<span class="ve-muted ve-small">${mod.label.qq()}</span>` : null}</div>
 					${btnRemove}
 				</div>`);
 			});
-		};
-		this._parent._addHookBase("customModifiers", hkModifiers);
-		hkModifiers();
 
-		const hkFeatures = () => {
-			wrpFeatures.vee.empty();
 			(this._state.customFeatures || []).forEach(feature => {
-				const btnEdit = veT`<button class="ve-charsheet__link-btn" title="Edit">${(feature.name || "Unnamed feature").qq()}</button>`
-					.vee.onn("click", async () => {
-						const edited = await CharSheetUiModals.pEditFeature({feature: this._parent.getCustomEntry("customFeatures", feature.id)});
-						if (edited) this._parent.setCustomEntry("customFeatures", edited);
-					});
+				const btn = CharSheetUiUtil.getHomebrewButton({
+					name: feature.name || "Unnamed feature",
+					entry: CharSheetHomebrew.getFeatureEntry(feature),
+					fnEdit: () => pEditFeature(feature),
+				});
 				const btnRemove = CharSheetUiUtil.getBtnRemove(`Remove ${feature.name}`)
 					.vee.onn("click", () => this._parent.removeCustomEntry("customFeatures", feature.id));
-				wrpFeatures.vee.appends(veT`<div class="ve-flex-v-center ve-charsheet__list-row">
-					${btnEdit}
-					${feature.uses > 0 ? `<span class="ve-muted ve-small ve-ml-2">${feature.uses} use${feature.uses === 1 ? "" : "s"}</span>` : ""}
+				wrpList.vee.appends(veT`<div class="ve-charsheet__list-row ve-flex-v-center">
+					${btn}
+					${feature.uses > 0 ? `<span class="ve-muted ve-small">${Number(feature.uses)} use${feature.uses === 1 ? "" : "s"}</span>` : null}
 					${btnRemove}
 				</div>`);
 			});
 		};
-		this._parent._addHookBase("customFeatures", hkFeatures);
-		hkFeatures();
+		["customModifiers", "customFeatures"].forEach(prop => this._parent._addHookBase(prop, hk));
+		hk();
 
-		const btnAddModifier = veT`<button class="ve-btn ve-btn-xs ve-btn-default"><span aria-hidden="true" class="glyphicon glyphicon-plus"></span> Bonus</button>`
-			.vee.onn("click", async () => {
-				const created = await CharSheetUiModals.pEditModifier();
-				if (created) this._parent.setCustomEntry("customModifiers", created);
-			});
-		const btnAddFeature = veT`<button class="ve-btn ve-btn-xs ve-btn-default"><span aria-hidden="true" class="glyphicon glyphicon-plus"></span> Feature</button>`
-			.vee.onn("click", async () => {
-				const created = await CharSheetUiModals.pEditFeature();
-				if (created) this._parent.setCustomEntry("customFeatures", created);
-			});
+		const btnAddModifier = CharSheetUiUtil.getBtnIcon({icon: "glyphicon glyphicon-plus", title: "Add a bonus, proficiency, or defense", text: "Bonus"})
+			.vee.onn("click", () => pEditModifier());
+		const btnAddFeature = CharSheetUiUtil.getBtnIcon({icon: "glyphicon glyphicon-plus", title: "Add a feature with optional limited uses", text: "Feature"})
+			.vee.onn("click", () => pEditFeature());
 
 		return veT`<div class="ve-charsheet__homebrew">
 			<div class="ve-charsheet__build-head">
 				<h3>Homebrew</h3>
-				<div class="ve-flex-v-center ve-charsheet__box-controls">${btnAddModifier}${btnAddFeature}</div>
+				<div class="ve-btn-group">${btnAddModifier}${btnAddFeature}</div>
 			</div>
-			<div class="ve-small ve-muted ve-mb-1">Bonuses and features which are not in the books. They apply everywhere on the sheet. Add homebrew attacks, items, and spells from the sheet pages.</div>
-			${wrpModifiers}
-			${wrpFeatures}
+			${wrpList}
 		</div>`;
 	}
 
@@ -820,7 +808,7 @@ export class CharSheetUiBuild {
 			});
 
 			const amount = slot.weights ? slot.weights[i] : slot.type === CharSheetConsts.CHOICE_TYPE_ABILITY ? (slot.amount || 1) : null;
-			if (amount == null) return sel;
+			if (amount == null) return CharSheetUiUtil.getSelectWithPreview(sel, value => CharSheetUiUtil.getChoiceReference({type: slot.type, value, data: this._data}));
 			return veT`<div class="ve-flex-v-center"><span class="ve-charsheet__slot-amount">${UiUtil.intToBonus(amount)}</span>${sel}</div>`;
 		});
 

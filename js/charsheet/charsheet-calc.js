@@ -766,7 +766,7 @@ class _CharSheetDerivedBuilder {
 			if (!feature?.name) return;
 			this._addFeature({
 				name: feature.name,
-				entry: feature.text ? {type: "entries", name: feature.name, entries: [feature.text]} : null,
+				entry: CharSheetHomebrew.getFeatureEntry(feature),
 				sourceLabel: "Homebrew",
 				customId: feature.id,
 			});
@@ -1304,6 +1304,7 @@ class _CharSheetDerivedBuilder {
 				classId: meta.id,
 				className: cls.name,
 				classSource: cls.source,
+				castingSubclass: src === subclass ? {name: subclass.shortName || subclass.name, source: subclass.source} : null,
 				name: src === subclass ? `${cls.name} (${subclass.shortName || subclass.name})` : cls.name,
 				level,
 				ability,
@@ -1727,10 +1728,11 @@ class _CharSheetDerivedBuilder {
 			if (!(max > 0)) return;
 			out.push(this._getResourceMeta({
 				id: `custom:${feature.id}`,
+				customId: feature.id,
 				name: feature.name || "Custom feature",
 				max,
 				recharge: feature.recharge || CharSheetResources.RECHARGE_LONG,
-				entry: feature.text ? {type: "entries", name: feature.name, entries: [feature.text]} : null,
+				entry: CharSheetHomebrew.getFeatureEntry(feature),
 				sourceLabel: "Homebrew",
 			}));
 		});

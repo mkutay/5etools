@@ -1,6 +1,10 @@
 @use "../vars/vars-night";
 
 @layer vetools {
+	.ve-night-mode .ve-charsheet__preview {
+		color: vars-night.$rgb-link-blue--night;
+	}
+
 	.ve-night-mode .ve-charsheet__wrp-ui {
 		--charsheet-border: #{vars-night.$rgb-font--night};
 		--charsheet-bg: #{vars-night.$rgb-bg--night};
@@ -15,6 +19,7 @@
 		--charsheet-ok: #5cb85c;
 		--charsheet-accent: #{vars-night.$rgb-name-red--night};
 
+		.ve-charsheet__link-btn,
 		.ve-charsheet__rollable {
 			color: vars-night.$rgb-link-blue--night;
 		}
