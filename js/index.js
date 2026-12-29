@@ -15,7 +15,7 @@ class IndexPage {
 		veEs(`#version_number`).vee.txt(VERSION_NUMBER).vee.attr("href", `https://github.com/5etools-mirror-3/5etools-2014-src/releases/latest`);
 
 		veEs(`#wrp-patreon`)
-			.vee.html(`<a href="https://www.patreon.com/bePatron?u=22018559" rel="noopener noreferrer"><img src="${Renderer.get().getMediaUrl("img", "patreon.webp")}" alt="Become a Patron" style="width: 217px; height: 51px"></a>`);
+			?.vee.html(`<a href="https://www.patreon.com/bePatron?u=22018559" rel="noopener noreferrer"><img src="${Renderer.get().getMediaUrl("img", "patreon.webp")}" alt="Become a Patron" style="width: 217px; height: 51px"></a>`);
 
 		veEm(`[data-link-type="better20"]`)
 			.forEach(lnk => lnk.vee.attr("href", `${lnk.vee.attr("href")}?v=${VERSION_NUMBER}_${Date.now()}`));
