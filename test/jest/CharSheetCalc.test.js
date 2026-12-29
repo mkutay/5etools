@@ -6,6 +6,7 @@ import "../../js/utils-ui.js";
 import {CharSheetCalc} from "../../js/charsheet/charsheet-calc.js";
 import {CharSheetChoiceUtil} from "../../js/charsheet/charsheet-choices.js";
 import {CharSheetConsts} from "../../js/charsheet/charsheet-consts.js";
+import {CharSheetUiSpells} from "../../js/charsheet/charsheet-ui-spells.js";
 
 /* -------------------------------------------- */
 
@@ -164,7 +165,7 @@ const getState = (overrides = {}) => ({
 	...overrides,
 });
 
-const getDerived = state => CharSheetCalc.getDerived({state: getState(state), data: DATA});
+const getDerived = (state, data = DATA) => CharSheetCalc.getDerived({state: getState(state), data});
 
 /* -------------------------------------------- */
 
@@ -342,6 +343,71 @@ describe("CharSheetCalc.getDerived", () => {
 	it("Should not apply items which need attunement until attuned", () => {
 		const d = getDerived({items: [{id: "4", name: "Ring of Protection", source: "DMG", quantity: 1, isEquipped: true, isAttuned: false}]});
 		expect(d.ac.total).toBe(12);
+	});
+
+	it("Should ignore negative Dexterity in heavy armor and respect dwarven speed", () => {
+		const state = {
+			abilityBase: {str: 8, dex: 8},
+			items: [{name: "Chain Mail", source: "PHB", isEquipped: true}],
+		};
+		const d = getDerived(state);
+		expect(d.ac.total).toBe(16);
+		expect(d.speed.walk).toBe(20);
+		expect(d.inventory.isArmorTooHeavy).toBe(true);
+
+		const race = {name: "Dwarf (Hill)", _baseName: "Dwarf", _baseSource: "PHB", speed: 25};
+		const dwarf = getDerived({...state, race}, {...DATA, getRace: () => race});
+		expect(dwarf.speed.walk).toBe(25);
+		expect(dwarf.inventory.isArmorTooHeavy).toBe(false);
+	});
+
+	it("Should ignore depleted items even if an older save still marks them as equipped", () => {
+		const items = ITEMS.map(it => ({...it, quantity: 0, isEquipped: true, isAttuned: true}));
+		const d = getDerived({items});
+		const empty = getDerived({});
+		expect(d.inventory).toEqual(empty.inventory);
+		expect(d.attacks).toEqual(empty.attacks);
+		expect(d.ac).toEqual(empty.ac);
+		expect(d.saves).toEqual(empty.saves);
+	});
+
+	it("Should only apply Dueling to the one-handed damage of versatile weapons", () => {
+		const fighter = {...CLS_FIGHTER, optionalfeatureProgression: [{name: "Fighting Style", progression: {1: 1}, featureType: ["FS:F"]}]};
+		const d = getDerived({
+			classes: [{id: "f", name: "Fighter", source: "PHB", level: 1}],
+			choices: {"class:f|optfeature|0": ["dueling|phb"]},
+			items: [{name: "Longsword", source: "PHB", isEquipped: true}],
+		}, {...DATA, getClass: () => fighter, getOptionalFeature: () => ({name: "Dueling", source: "PHB"})});
+		expect(d.attacks.find(it => it.name === "Longsword")).toMatchObject({damage: "1d8+4", damageAlt: "1d10+2"});
+	});
+
+	it("Should disable Martial Arts with armor or a shield", () => {
+		const monk = {name: "Monk", source: "PHB", classFeatures: [[getFeature("Martial Arts", 1, "Monk")]]};
+		const getStrike = items => getDerived({
+			classes: [{id: "m", name: "Monk", source: "PHB", level: 1}],
+			abilityBase: {str: 10, dex: 16},
+			items,
+		}, {...DATA, getClass: () => monk}).attacks.find(it => it.name === "Unarmed Strike");
+		expect(getStrike([]).damage).toBe("1d4+3");
+		for (const name of ["Chain Mail", "Shield"]) expect(getStrike([{name, source: "PHB", isEquipped: true}]).damage).toBe("1");
+	});
+
+	it("Should use only active spellcasting classes and the subclass spell list", () => {
+		const paladin = {name: "Paladin", source: "PHB", spellcastingAbility: "cha", casterProgression: "1/2", classTableGroups: [{rowsSpellProgression: [[], [2], [3]]}]};
+		const knight = {name: "Eldritch Knight", source: "PHB", spellcastingAbility: "int", casterProgression: "1/3", cantripProgression: [0, 0, 2]};
+		const data = {...DATA, getClass: ref => ref.name === "Paladin" ? paladin : CLS_FIGHTER, getSubclass: () => knight};
+		const getCasting = level => getDerived({
+			classes: [
+				{id: "p", name: "Paladin", source: "PHB", level: 3},
+				{id: "f", name: "Fighter", source: "PHB", level, subclass: knight},
+			],
+		}, data).spellcasting;
+		const early = getCasting(2);
+		expect(early.casters).toHaveLength(1);
+		expect(early.slots[0]).toBe(3);
+		const spellsUi = new CharSheetUiSpells({parent: null});
+		expect(spellsUi._getCasterFilterExpression(early.casters[0])).toBe("class=Paladin|level=1");
+		expect(spellsUi._getCasterFilterExpression(getCasting(3).casters[1])).toBe("subclass=Fighter: Eldritch Knight|level=0;1");
 	});
 
 	it("Should calculate multiclass spellcasting", () => {

@@ -163,13 +163,15 @@ export class CharSheetCalc {
 			.forEach(f => out.push({type: "feature", text: f.name, tag: f.tag, entry: f.entry, sourceLabel: f.sourceLabel}));
 
 		// Choices to make
-		const curSlots = new Set(cur.choiceSlots.map(it => it.key));
-		nxt.choiceSlots
-			.filter(slot => !curSlots.has(slot.key))
-			.forEach(slot => {
-				const typeName = slot.label || CharSheetConsts.CHOICE_TYPE_TO_FULL[slot.type] || "Choice";
-				out.push({type: "choice", text: `${typeName}${slot.count > 1 ? ` (choose ${slot.count})` : ""}`, sourceLabel: slot.sourceLabel});
-			});
+		const curSlots = new Map(cur.choiceSlots.map(it => [it.key, it.count]));
+		nxt.choiceSlots.forEach(slot => {
+			const previous = curSlots.get(slot.key) || 0;
+			const added = slot.count - previous;
+			if (added <= 0) return;
+			const typeName = slot.label || CharSheetConsts.CHOICE_TYPE_TO_FULL[slot.type] || "Choice";
+			const detail = previous ? ` (choose ${added} more)` : added > 1 ? ` (choose ${added})` : "";
+			out.push({type: "choice", text: `${typeName}${detail}`, sourceLabel: slot.sourceLabel});
+		});
 
 		// Spellcasting
 		const slotsCur = cur.spellcasting.slots;
@@ -218,7 +220,7 @@ export class CharSheetCalc {
 
 	/** Items which are "active", i.e. equipped, and attuned if the item requires attunement. */
 	static isItemActive (itemState, item) {
-		if (!itemState.isEquipped) return false;
+		if (!itemState.isEquipped || (itemState.quantity ?? 1) <= 0) return false;
 		if (item?.reqAttune && !itemState.isAttuned) return false;
 		return true;
 	}
@@ -350,6 +352,7 @@ class _CharSheetDerivedBuilder {
 		this._totalLevel = Math.min(CharSheetConsts.LEVEL_MAX, this._classMetas.map(it => it.level).sum()) || 1;
 
 		this._itemMetas = (this._state.items || [])
+			.filter(itemState => (itemState.quantity ?? 1) > 0)
 			.map(itemState => {
 				const item = itemState.isCustom ? CharSheetCalc.getCustomItem(itemState) : this._data.getItem(itemState);
 				return {state: itemState, item, isActive: CharSheetCalc.isItemActive(itemState, item)};
@@ -414,7 +417,8 @@ class _CharSheetDerivedBuilder {
 
 	_addFeature ({name, tag = null, entry = null, sourceLabel, level = null, isSub = false, classId = null, customId = null}) {
 		if (!name) return;
-		this._featureNames.add(name.toLowerCase());
+		// A player-written feature is descriptive. Its name must not activate built-in rules.
+		if (!customId) this._featureNames.add(name.toLowerCase());
 		this._features.push({name, tag, entry, sourceLabel, level, isSub, classId, customId});
 	}
 
@@ -578,7 +582,8 @@ class _CharSheetDerivedBuilder {
 			});
 		}
 
-		if (subclass) this._buildSubclass(meta);
+		meta.isSubclassActive = !!subclass && (levelSubclass == null || level >= levelSubclass);
+		if (meta.isSubclassActive) this._buildSubclass(meta);
 		// endregion
 
 		this._addOptionalFeatureSlots({optionalfeatureProgression: cls.optionalfeatureProgression, level, keyBase, sourceLabel});
@@ -683,7 +688,9 @@ class _CharSheetDerivedBuilder {
 		meta.grants.forEach(uid => this._addFeat({uid, keyBase: `${keyBase}|featGrant`, sourceLabel}));
 		meta.slots.forEach(slot => {
 			this._slots.push(slot);
-			this._getPicks(slot).forEach((uid, i) => this._addFeat({uid, keyBase: `${slot.key}|${i}`, sourceLabel}));
+			this._getPicksRaw(slot).forEach((uid, i) => {
+				if (uid) this._addFeat({uid, keyBase: `${slot.key}|${i}`, sourceLabel});
+			});
 		});
 	}
 
@@ -1011,6 +1018,13 @@ class _CharSheetDerivedBuilder {
 		return {armor: armor?.item || null, shield: shield?.item || null};
 	}
 
+	_isArmorTooHeavy (armor, abilities) {
+		if (!armor?.strength || abilities.str.total >= Number(armor.strength)) return false;
+		// PHB dwarves retain their walking speed in heavy armor, including subraces.
+		return (this._race?._baseName || this._race?.name) !== "Dwarf"
+			|| (this._race?._baseSource || this._race?.source) !== Parser.SRC_PHB;
+	}
+
 	_getClassLevel (className) {
 		return this._classMetas
 			.filter(it => it.cls.name.toLowerCase() === className.toLowerCase())
@@ -1030,7 +1044,7 @@ class _CharSheetDerivedBuilder {
 				: typeAbv === "MA"
 					? (this._feats.some(it => it.feat.name.toLowerCase() === "medium armor master") ? 3 : 2)
 					: Infinity;
-			const dex = Math.min(abilityMods.dex, dexCap);
+			const dex = typeAbv === "HA" ? 0 : Math.min(abilityMods.dex, dexCap);
 			options.push({
 				total: base + dex,
 				breakdown: [`${armor.name} ${base}`, ...(dexCap ? [`Dexterity ${UiUtil.intToBonus(dex)}${dexCap !== Infinity ? ` (max ${dexCap})` : ""}`] : [])],
@@ -1114,10 +1128,9 @@ class _CharSheetDerivedBuilder {
 		}
 
 		// Heavy armor without the required Strength reduces speed by 10 feet (PHB p. 144)
-		const strReq = Number(armor?.strength || 0);
-		if (strReq && abilities.str.total < strReq) {
+		if (this._isArmorTooHeavy(armor, abilities)) {
 			walk -= 10;
-			breakdown.push(`${armor.name} (Strength ${strReq} required) -10 ft.`);
+			breakdown.push(`${armor.name} (Strength ${armor.strength} required) -10 ft.`);
 		}
 
 		const homebrew = this._getModifierMeta(["speed"], {unit: " ft."});
@@ -1293,11 +1306,14 @@ class _CharSheetDerivedBuilder {
 			const {cls, subclass, level} = meta;
 
 			// Classes (e.g. wizard) or subclasses (e.g. eldritch knight) may grant spellcasting
-			const src = cls.spellcastingAbility ? cls : subclass?.spellcastingAbility ? subclass : null;
+			const src = cls.spellcastingAbility ? cls : meta.isSubclassActive && subclass.spellcastingAbility ? subclass : null;
 			if (!src) return;
 
 			const ability = src.spellcastingAbility;
 			const casterProgression = src.casterProgression;
+			const maxSpellLevel = this._getCasterMaxSpellLevel({cls, src, level, casterProgression});
+			// A future spellcasting class must not switch another caster to the multiclass slot table.
+			if (casterProgression && !maxSpellLevel && !src.cantripProgression?.[level - 1]) return;
 			const mod = abilityMods[ability];
 
 			casters.push({
@@ -1316,7 +1332,7 @@ class _CharSheetDerivedBuilder {
 				preparedCount: CharSheetCalc.getPreparedSpellCount({formula: src.preparedSpells, level, abilityMods}),
 				isPact: casterProgression === CharSheetConsts.CASTER_PROGRESSION_PACT,
 				// Each class learns spells as if single-classed (PHB p. 164), so use the class' own highest spell level
-				maxSpellLevel: Math.max(this._getCasterMaxSpellLevel({cls, src, level, casterProgression}), ...this._getMysticArcanumLevels({classId: meta.id})),
+				maxSpellLevel: Math.max(maxSpellLevel, ...this._getMysticArcanumLevels({classId: meta.id})),
 				src,
 			});
 		});
@@ -1496,7 +1512,8 @@ class _CharSheetDerivedBuilder {
 		const out = [];
 
 		const lvlMonk = this._getClassLevel("monk");
-		const isMartialArts = lvlMonk && this._hasFeature("martial arts");
+		const {armor, shield} = this._getArmorMeta();
+		const isMartialArts = lvlMonk && this._hasFeature("martial arts") && !armor && !shield;
 		const isArchery = this._optionalFeatures.some(it => it.ent.name.toLowerCase() === "archery");
 		const isDueling = this._optionalFeatures.some(it => it.ent.name.toLowerCase() === "dueling");
 		const homebrewAttack = this._getModifierMeta(["attack"]);
@@ -1550,7 +1567,7 @@ class _CharSheetDerivedBuilder {
 					attackBonus,
 					attackBreakdown,
 					damage: this._getDamageString(dmgDice, damageBonus),
-					damageAlt: props.includes("V") && item.dmg2 ? this._getDamageString(item.dmg2, damageBonus) : null,
+					damageAlt: props.includes("V") && item.dmg2 ? this._getDamageString(item.dmg2, damageBonus - bonusStyleDamage) : null,
 					damageType: item.dmgType ? Parser.dmgTypeToFull(item.dmgType) : null,
 					range: item.range || null,
 				});
@@ -1678,7 +1695,7 @@ class _CharSheetDerivedBuilder {
 				const feat = this._feats.find(it => it.feat.name.toLowerCase() === def.featName.toLowerCase()).feat;
 				metas = [{classMeta: null, tag: `{@feat ${feat.name}|${feat.source}}`, sourceLabel: "Feat"}];
 			} else {
-				const features = this._features.filter(f => f.name.toLowerCase() === def.feature.toLowerCase());
+				const features = this._features.filter(f => !f.customId && f.name.toLowerCase() === def.feature.toLowerCase());
 				if (!features.length) return;
 				if (def.className) {
 					metas = features
@@ -1777,7 +1794,7 @@ class _CharSheetDerivedBuilder {
 			isOverCapacity: weightTotal + coinWeight > capacity,
 			attunedCount,
 			isOverAttuned: attunedCount > CharSheetConsts.ATTUNEMENT_MAX,
-			isArmorTooHeavy: !!armorStrReq && abilities.str.total < armorStrReq,
+			isArmorTooHeavy: this._isArmorTooHeavy(armor, abilities),
 			armorStrengthRequirement: armorStrReq || null,
 			nonProficientArmor: nonProfArmor,
 			currencyTotalGp: Math.round(CurrencyUtil.getAsCopper(this._state.currency || {})) / 100,

@@ -7,6 +7,7 @@ import {CharSheetCalc} from "../../js/charsheet/charsheet-calc.js";
 import {CharSheetEquipmentUtil} from "../../js/charsheet/charsheet-equipment.js";
 import {CharSheetHomebrew} from "../../js/charsheet/charsheet-homebrew.js";
 import {CharSheetResources} from "../../js/charsheet/charsheet-resources.js";
+import {CharSheetUi} from "../../js/charsheet/charsheet-ui.js";
 import {CharSheetUiUtil} from "../../js/charsheet/charsheet-ui-util.js";
 
 /* -------------------------------------------- */
@@ -207,6 +208,15 @@ describe("Limited-use features", () => {
 describe("Homebrew", () => {
 	const base = {classes: [{id: "b", name: "Barbarian", source: "PHB", level: 1}]};
 
+	it("Should not activate rules or duplicate uses for homebrew features with built-in names", () => {
+		const d = getDerived({
+			...base,
+			customFeatures: [{id: "a", name: "Dwarven Toughness"}, {id: "b", name: "Breath Weapon", uses: 3}],
+		});
+		expect(d.hp).toEqual(getDerived(base).hp);
+		expect(d.resources.filter(it => it.name === "Breath Weapon")).toEqual([expect.objectContaining({id: "custom:b", max: 3})]);
+	});
+
 	it("Should apply numeric bonuses everywhere", () => {
 		const cur = getDerived(base);
 		const d = getDerived({
@@ -316,6 +326,16 @@ describe("Character sheet links", () => {
 });
 
 describe("Level up", () => {
+	it("Should preview extra picks for existing choices", () => {
+		const cur = getDerived();
+		const slot = {key: "class:w|optfeature|0", label: "Eldritch Invocations", count: 2};
+		const changes = CharSheetCalc.getLevelUpChanges({
+			cur: {...cur, choiceSlots: [slot]},
+			nxt: {...cur, choiceSlots: [{...slot, count: 3}]},
+		});
+		expect(changes).toEqual([expect.objectContaining({type: "choice", text: "Eldritch Invocations (choose 1 more)"})]);
+	});
+
 	it("Should list what a new level gives", () => {
 		const cur = getDerived({classes: [{id: "b", name: "Barbarian", source: "PHB", level: 3}]});
 		const nxt = getDerived({classes: [{id: "b", name: "Barbarian", source: "PHB", level: 4}]});
@@ -330,5 +350,65 @@ describe("Level up", () => {
 		const nxt = getDerived({classes: [{id: "b", name: "Barbarian", source: "PHB", level: 3}]});
 		const changes = CharSheetCalc.getLevelUpChanges({cur, nxt});
 		expect(changes.find(it => it.type === "resource").text).toBe("Rage 2 \u2192 3");
+	});
+});
+
+describe("Character sheet state", () => {
+	const getUi = (state = {}) => {
+		const ui = new CharSheetUi({data: DATA});
+		ui.setStateFrom({state: {classes: [{id: "b", name: "Barbarian", source: "PHB", level: 1}], ...state}});
+		return ui;
+	};
+
+	it("Should keep full HP after temporary HP absorbs all damage", () => {
+		const ui = getUi({hpTemp: 5});
+		ui.doApplyDamage(5);
+		ui.doLevelUp({classId: "b"});
+		expect(ui.getDerivedCopy().hp).toMatchObject({temp: 0, current: 19, max: 19});
+	});
+
+	it("Should clear death saves when healed by either HP control", () => {
+		for (const method of ["setHpCurrent", "doApplyHealing"]) {
+			const ui = getUi({hpCurrent: 0, deathSaveFailures: 2, deathSaveSuccesses: 1});
+			ui[method](3);
+			expect(ui.getStateCopy()).toMatchObject({hpCurrent: 3, deathSaveFailures: 0, deathSaveSuccesses: 0});
+		}
+	});
+
+	it("Should only roll death saves at zero HP before the third success or failure", () => {
+		const ui = getUi();
+		expect(ui.canRollDeathSave()).toBe(false);
+		ui.doApplyDamage(12);
+		expect(ui.canRollDeathSave()).toBe(true);
+		expect(getUi({hpCurrent: 0, deathSaveSuccesses: 3}).canRollDeathSave()).toBe(false);
+		expect(getUi({hpCurrent: 0, deathSaveFailures: 3}).canRollDeathSave()).toBe(false);
+	});
+
+	it("Should unequip and end attunement when the last item is removed", () => {
+		const ui = getUi({items: [{id: "i", name: "Chain Mail", source: "PHB", quantity: 1, isEquipped: true, isAttuned: true}]});
+		ui.setItemQuantity("i", 0);
+		ui.toggleItemEquipped("i");
+		ui.toggleItemAttuned("i");
+		expect(ui.getItemState("i")).toMatchObject({quantity: 0, isEquipped: false, isAttuned: false});
+	});
+
+	it("Should accept exports and default missing fields from older versions", () => {
+		const ui = getUi({
+			name: "A & B",
+			customFeatures: [{id: "x", name: "Second Chance", uses: 2}],
+			customModifiers: [{id: "y", target: "ac", value: 1}, {id: "z", target: "prof:skill", value: "stealth"}],
+		});
+		const {state} = ui.getSaveableState();
+		expect(ui.getImportState(state)).toEqual(state);
+		expect(ui.getImportState({name: "Old sheet"})).toMatchObject({name: "Old sheet", classes: [], customFeatures: []});
+	});
+
+	it("Should reject malformed imports before changing the active character", () => {
+		const ui = getUi();
+		const before = ui.getStateCopy();
+		for (const raw of [null, [], {}, {name: 123}, {classes: "Fighter"}, {classes: [null]}, {items: [1]}, {choices: {skill: "history"}}, {sources: [null]}]) {
+			expect(ui.getImportState(raw)).toBeNull();
+		}
+		expect(ui.getStateCopy()).toEqual(before);
 	});
 });

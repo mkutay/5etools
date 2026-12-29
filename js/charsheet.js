@@ -13,6 +13,7 @@ class CharSheetPage {
 
 		this._characters = []; // `[{id, state}]`
 		this._activeId = null;
+		this._pendingSave = null;
 
 		this._selCharacter = null;
 	}
@@ -46,7 +47,30 @@ class CharSheetPage {
 		</div>`.vee.appendTo(wrp);
 		this._ui.render(wrp.vee.find(".ve-charsheet__wrp-ui"));
 
-		window.addEventListener("beforeunload", () => this._pDoSave());
+		// Mobile keyboards and autofill can edit text without a keyup. Flush delayed edits before leaving.
+		const commitText = () => {
+			if (wrp.contains(document.activeElement)) document.activeElement.vee.trigger("instantKeyup");
+		};
+		wrp.addEventListener("input", MiscUtil.debounce(commitText, UiUtil.TYPE_TIMEOUT_MS));
+		document.addEventListener("visibilitychange", () => {
+			if (!document.hidden) return;
+			commitText();
+			pSaveThrottled.flush();
+		});
+		window.addEventListener("beforeunload", evt => {
+			if (wrp.contains(document.activeElement)) document.activeElement.blur();
+			// An idle tab must not overwrite newer characters saved in another tab.
+			pSaveThrottled.flush();
+			if (!this._pendingSave) return;
+			// IndexedDB writes may not finish during navigation. Keep only the active character for recovery.
+			try {
+				StorageUtil.syncSetForPage(CharSheetConsts.STORAGE_KEY_PENDING_CHARACTER, this._getActiveCharacter());
+			} catch {
+				// If the backup exceeds the browser quota, allow the user to wait for the async save.
+				evt.preventDefault();
+				evt.returnValue = true;
+			}
+		});
 
 		window.dispatchEvent(new Event("toolsLoaded"));
 	}
@@ -58,6 +82,16 @@ class CharSheetPage {
 	async _pLoadCharacters () {
 		const characters = await StorageUtil.pGetForPage(CharSheetConsts.STORAGE_KEY_CHARACTERS);
 		this._characters = (characters || []).filter(it => it?.id && it.state);
+		const pending = StorageUtil.syncGetForPage(CharSheetConsts.STORAGE_KEY_PENDING_CHARACTER);
+		if (pending?.id && pending.state) {
+			const ix = this._characters.findIndex(it => it.id === pending.id);
+			if (~ix) this._characters[ix] = pending;
+			else this._characters.push(pending);
+			this._activeId = pending.id;
+			await this._pPersistCharacters();
+			StorageUtil.syncRemove(StorageUtil.getPageKey(CharSheetConsts.STORAGE_KEY_PENDING_CHARACTER));
+			return;
+		}
 		if (!this._characters.length) this._characters.push(this._getNewCharacter());
 
 		const activeId = await StorageUtil.pGetForPage(CharSheetConsts.STORAGE_KEY_ACTIVE_ID);
@@ -66,8 +100,16 @@ class CharSheetPage {
 
 	async _pDoSave () {
 		this._doSyncActiveCharacter();
-		await StorageUtil.pSetForPage(CharSheetConsts.STORAGE_KEY_CHARACTERS, this._characters);
-		await StorageUtil.pSetForPage(CharSheetConsts.STORAGE_KEY_ACTIVE_ID, this._activeId);
+		const save = this._pendingSave = this._pPersistCharacters();
+		await save;
+		if (this._pendingSave === save) this._pendingSave = null;
+	}
+
+	async _pPersistCharacters () {
+		await Promise.all([
+			StorageUtil.pSetForPage(CharSheetConsts.STORAGE_KEY_CHARACTERS, this._characters),
+			StorageUtil.pSetForPage(CharSheetConsts.STORAGE_KEY_ACTIVE_ID, this._activeId),
+		]);
 	}
 
 	_getNewCharacter () {
@@ -193,9 +235,10 @@ class CharSheetPage {
 		if (!jsons?.length) return;
 
 		const imported = jsons
-			.filter(json => json?.state)
-			.map(json => ({id: CryptUtil.uid(), state: json.state}));
-		if (!imported.length) return JqueryUtil.doToast({type: "warning", content: "No characters found in that file."});
+			.map(json => this._ui.getImportState(json?.state))
+			.filter(Boolean)
+			.map(state => ({id: CryptUtil.uid(), state}));
+		if (!imported.length) return JqueryUtil.doToast({type: "warning", content: "No valid character found. Choose a character sheet JSON export."});
 
 		this._characters.push(...imported);
 		this._doSetActiveCharacter(imported.last().id);

@@ -1,6 +1,7 @@
 export class CharSheetConsts {
 	static STORAGE_KEY_CHARACTERS = "characters";
 	static STORAGE_KEY_ACTIVE_ID = "activeId";
+	static STORAGE_KEY_PENDING_CHARACTER = "pendingCharacter";
 
 	static FILE_TYPE = "charsheet";
 

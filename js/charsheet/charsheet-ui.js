@@ -2,6 +2,7 @@ import {CharSheetConsts} from "./charsheet-consts.js";
 import {CharSheetCalc} from "./charsheet-calc.js";
 import {CharSheetUiUtil} from "./charsheet-ui-util.js";
 import {CharSheetEquipmentUtil} from "./charsheet-equipment.js";
+import {CharSheetHomebrew} from "./charsheet-homebrew.js";
 import {CharSheetResources} from "./charsheet-resources.js";
 import {CharSheetUiBuild} from "./charsheet-ui-build.js";
 import {CharSheetUiStats} from "./charsheet-ui-stats.js";
@@ -169,6 +170,59 @@ export class CharSheetUi extends BaseComponent {
 
 	getSaveableState () { return {state: MiscUtil.copyFast(this.__state)}; }
 
+	/** Check the file before it can affect the character selector, live sheet, or autosave. */
+	getImportState (raw) {
+		const isRecord = it => it != null && typeof it === "object" && !Array.isArray(it);
+		const isString = it => typeof it === "string";
+		const isRef = it => isRecord(it) && isString(it.name) && isString(it.source);
+		const isNumberMap = it => isRecord(it) && Object.values(it).every(Number.isFinite);
+		if (!isRecord(raw)) return null;
+
+		// Only load known properties. Older exports may omit newer fields.
+		const state = this._getDefaultState();
+		if (!Object.keys(state).some(k => Object.hasOwn(raw, k))) return null;
+		for (const [key, def] of Object.entries(state)) {
+			if (!Object.hasOwn(raw, key)) continue;
+			const val = raw[key];
+			if (Array.isArray(def)) {
+				if (!Array.isArray(val)) return null;
+			} else if (isRecord(def)) {
+				if (!isRecord(val)) return null;
+			} else if (def != null && typeof val !== typeof def) return null;
+			state[key] = val;
+		}
+
+		if (![state.race, state.background].every(it => it == null || isRef(it))) return null;
+		if (!state.sources.every(isString) || !state.abilityRolls.every(Number.isInteger)) return null;
+		if (![state.hpCurrent, state.hpMaxOverride].every(it => it == null || Number.isFinite(it))) return null;
+		if (![state.abilityBase, state.abilityBonusMisc, state.currency, state.hitDiceSpent, state.resourcesSpent, state.spellSlotsSpent, state.skillOverrides, state.saveOverrides].every(isNumberMap)) return null;
+		if (!Object.values(state.choices).every(picks => Array.isArray(picks) && picks.every(it => it == null || isString(it)))) return null;
+
+		for (const list of [state.classes, state.featsCustom, state.items, state.spells, state.customFeatures, state.customAttacks, state.customModifiers]) {
+			if (!list.every(it => isRecord(it) && isString(it.id) && it.id)) return null;
+			if (new Set(list.map(it => it.id)).size !== list.length) return null;
+		}
+		for (const cls of state.classes) {
+			if (!isRef(cls) || !Number.isInteger(cls.level) || cls.level < 1) return null;
+			if (cls.hpRolls != null && !isNumberMap(cls.hpRolls)) return null;
+			if (cls.subclass != null && !isRef(cls.subclass)) return null;
+			if (cls.subclass?.shortName != null && !isString(cls.subclass.shortName)) return null;
+		}
+		if (state.classes.map(it => it.level).sum() > CharSheetConsts.LEVEL_MAX) return null;
+		if (!state.featsCustom.every(isRef)) return null;
+		if (![...state.items, ...state.spells].every(isRef)) return null;
+		if (!state.items.every(it => it.quantity == null || (Number.isInteger(it.quantity) && it.quantity >= 0))) return null;
+		if (![...state.customFeatures, ...state.customAttacks].every(it => isString(it.name))) return null;
+		if (!state.customAttacks.every(it => it.damageType == null || isString(it.damageType))) return null;
+		for (const mod of state.customModifiers) {
+			if (!isString(mod.target) || (mod.label != null && !isString(mod.label))) return null;
+			const target = CharSheetHomebrew.getModifierTarget(mod.target);
+			if (!target || (target.kind === CharSheetHomebrew.KIND_NUMBER ? !Number.isFinite(mod.value) : !isString(mod.value))) return null;
+			if (target.values && !target.values.includes(mod.value)) return null;
+		}
+		return state;
+	}
+
 	/** Load a character. Missing props (e.g. from a character saved by an older version of the sheet) are defaulted. */
 	setStateFrom (toLoad, isOverwrite = false) {
 		const state = {...this._getDefaultState(), ...MiscUtil.copyFast(toLoad?.state || {})};
@@ -310,7 +364,7 @@ export class CharSheetUi extends BaseComponent {
 		const [selected] = await this._data.pGetModalSelection({modalFilter: this._data.getModalFilterRaces({sources: this._state.sources})});
 		if (!selected) return;
 		const race = this._data.getRace({name: selected.name, source: selected.values.sourceJson});
-		if (!race) return;
+		if (!race || (this._state.race && race === this._data.getRace(this._state.race))) return;
 		this._proxyAssignSimple("state", {
 			race: CharSheetUiUtil.getEntityRef(race),
 			raceAbilitySetIx: 0,
@@ -329,7 +383,7 @@ export class CharSheetUi extends BaseComponent {
 		const [selected] = await this._data.pGetModalSelection({modalFilter: this._data.getModalFilterBackgrounds({sources: this._state.sources})});
 		if (!selected) return;
 		const background = this._data.getBackground({name: selected.name, source: selected.values.sourceJson});
-		if (!background) return;
+		if (!background || (this._state.background && background === this._data.getBackground(this._state.background))) return;
 		this._proxyAssignSimple("state", {
 			background: CharSheetUiUtil.getEntityRef(background),
 			choices: this._getChoicesWithoutPrefixes(["background|"]),
@@ -423,16 +477,17 @@ export class CharSheetUi extends BaseComponent {
 		const cls = clsState ? this._data.getClass(clsState) : null;
 		if (!cls) return;
 
+		const current = clsState.subclass ? this._data.getSubclass(cls, clsState.subclass) : null;
 		const selected = await this._data.pGetModalSelection({
-			modalFilter: this._data.getModalFilterClasses({sources: this._state.sources}),
+			modalFilter: this._data.getModalFilterClasses({sources: this._state.sources, selectedClass: cls}),
 			selectedClass: cls,
-			selectedSubclass: clsState.subclass ? this._data.getSubclass(cls, clsState.subclass) : null,
+			selectedSubclass: current,
 			isClassDisabled: true,
 		});
 		if (!selected?.subclass) return;
 
 		const subclass = this._data.getSubclass(cls, selected.subclass);
-		if (!subclass) return;
+		if (!subclass || subclass === current) return;
 
 		this._proxyAssignSimple("state", {
 			classes: this._state.classes.map(it => it.id === classId ? {...it, subclass: this._getSubclassRef(subclass)} : it),
@@ -686,8 +741,9 @@ export class CharSheetUi extends BaseComponent {
 				return;
 			}
 
-			const isWornArmor = items.some(it => it.isEquipped && this.constructor._isArmor(this._data.getItem(it)));
-			const isWornShield = items.some(it => it.isEquipped && this.constructor._isShield(this._data.getItem(it)));
+			const equipped = items.filter(it => it.isEquipped && (it.quantity ?? 1) > 0);
+			const isWornArmor = equipped.some(it => this.constructor._isArmor(this._data.getItem(it)));
+			const isWornShield = equipped.some(it => this.constructor._isShield(this._data.getItem(it)));
 			const isEquipped = this.constructor._isWeapon(item)
 				|| (this.constructor._isArmor(item) && !isWornArmor)
 				|| (this.constructor._isShield(item) && !isWornShield);
@@ -699,13 +755,17 @@ export class CharSheetUi extends BaseComponent {
 	}
 
 	setItemQuantity (id, quantity) {
-		this._state.items = this._state.items.map(it => it.id === id ? {...it, quantity: Math.max(0, quantity)} : it);
+		if (!Number.isFinite(quantity)) return;
+		quantity = Math.max(0, Math.round(quantity));
+		this._state.items = this._state.items.map(it => it.id === id
+			? {...it, quantity, ...(!quantity ? {isEquipped: false, isAttuned: false} : {})}
+			: it);
 	}
 
 	/** Equip/unequip an item. Only one suit of armor and one shield can be worn at a time. */
 	toggleItemEquipped (id) {
 		const itemState = this._state.items.find(it => it.id === id);
-		if (!itemState) return;
+		if (!itemState || itemState.quantity === 0) return;
 		const item = this._data.getItem(itemState);
 		const isEquipped = !itemState.isEquipped;
 
@@ -720,7 +780,7 @@ export class CharSheetUi extends BaseComponent {
 	}
 
 	toggleItemAttuned (id) {
-		this._state.items = this._state.items.map(it => it.id === id ? {...it, isAttuned: !it.isAttuned} : it);
+		this._state.items = this._state.items.map(it => it.id === id && it.quantity !== 0 ? {...it, isAttuned: !it.isAttuned} : it);
 	}
 
 	removeItem (id) {
@@ -738,29 +798,29 @@ export class CharSheetUi extends BaseComponent {
 	// region Hit points and rests
 
 	setHpCurrent (hp) {
-		const {max} = this._derived.hp;
+		const {current, max} = this._derived.hp;
 		const nxt = Math.max(0, Math.min(max, hp));
-		this._state.hpCurrent = nxt >= max ? null : nxt;
+		this._proxyAssignSimple("state", {
+			hpCurrent: nxt >= max ? null : nxt,
+			...(current === 0 && nxt > 0 ? {deathSaveSuccesses: 0, deathSaveFailures: 0} : {}),
+		});
 	}
 
 	/** Damage is taken from temporary hit points first (PHB p. 198). */
 	doApplyDamage (amount) {
-		if (!amount) return;
+		if (!Number.isFinite(amount) || amount <= 0) return;
 		const temp = this._state.hpTemp || 0;
 		const absorbed = Math.min(temp, amount);
-		const hpNxt = Math.max(0, this._derived.hp.current - (amount - absorbed));
-		this._proxyAssignSimple("state", {hpTemp: temp - absorbed, hpCurrent: hpNxt});
+		this._proxyAssignSimple("state", {
+			hpTemp: temp - absorbed,
+			// Keep full HP tracking the maximum if temporary HP absorbed all damage.
+			...(amount > absorbed ? {hpCurrent: Math.max(0, this._derived.hp.current - (amount - absorbed))} : {}),
+		});
 	}
 
 	doApplyHealing (amount) {
-		if (!amount) return;
-		const {current, max} = this._derived.hp;
-		const hpNxt = Math.min(max, current + amount);
-		this._proxyAssignSimple("state", {
-			hpCurrent: hpNxt >= max ? null : hpNxt,
-			// Regaining any hit points ends the need for death saving throws
-			...(current === 0 ? {deathSaveSuccesses: 0, deathSaveFailures: 0} : {}),
-		});
+		if (!Number.isFinite(amount) || amount <= 0) return;
+		this.setHpCurrent(this._derived.hp.current + amount);
 	}
 
 	async pSpendHitDie (faces) {
@@ -779,18 +839,24 @@ export class CharSheetUi extends BaseComponent {
 		this.doApplyHealing(Math.max(0, total));
 	}
 
+	canRollDeathSave () {
+		const {current, max} = this._derived.hp;
+		return max > 0 && current === 0 && this._state.deathSaveSuccesses < 3 && this._state.deathSaveFailures < 3;
+	}
+
 	async pRollDeathSave (evt) {
+		if (!this.canRollDeathSave()) return;
 		const total = await CharSheetUiUtil.pRollD20({
 			evt,
 			rollerName: CharSheetUiUtil.getRollerName(this._state),
 			label: "Death Saving Throw",
 			bonus: 0,
 		});
-		if (total == null) return;
+		if (total == null || !this.canRollDeathSave()) return;
 
 		// A 20 regains 1 hit point; a 1 counts as two failures (PHB p. 197)
 		if (total >= 20) {
-			this._proxyAssignSimple("state", {hpCurrent: 1, deathSaveSuccesses: 0, deathSaveFailures: 0});
+			this.setHpCurrent(1);
 			JqueryUtil.doToast({type: "success", content: "Natural 20! You regain 1 hit point."});
 			return;
 		}
