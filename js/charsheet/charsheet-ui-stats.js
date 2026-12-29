@@ -109,6 +109,7 @@ export class CharSheetUiStats {
 			</div>`);
 		};
 		this._parent._addHookBase("classes", hkClass);
+		this._addHookDerived("totalLevel", hkClass);
 		hkClass();
 
 		const getEntityHtml = (prop, tag, getter) => {
@@ -508,6 +509,11 @@ export class CharSheetUiStats {
 
 		const btnRoll = veT`<button class="ve-btn ve-btn-xxs ve-btn-default no-print" title="Roll a death saving throw. 10 or higher succeeds; a 1 counts as two failures; a 20 regains 1 hit point.">Roll</button>`
 			.vee.onn("click", evt => this._parent.pRollDeathSave(evt));
+		const hkRoll = () => btnRoll.disabled = !this._parent.canRollDeathSave();
+		this._addHookDerived("hp", hkRoll);
+		this._parent._addHookBase("deathSaveSuccesses", hkRoll);
+		this._parent._addHookBase("deathSaveFailures", hkRoll);
+		hkRoll();
 
 		return CharSheetUiUtil.getBox({
 			label: Renderer.get().render("{@quickref Death Saving Throws||3||Death Saves}"),
@@ -671,13 +677,13 @@ export class CharSheetUiStats {
 		iptQty.vee.val(itemState.quantity ?? 1);
 		iptQty.vee.onn("change", () => {
 			const n = Math.round(Number(iptQty.vee.val()));
-			if (isNaN(n)) return iptQty.vee.val(itemState.quantity ?? 1);
+			if (!Number.isFinite(n)) return iptQty.vee.val(itemState.quantity ?? 1);
 			this._parent.setItemQuantity(itemState.id, n);
 		});
 		const btnRemove = CharSheetUiUtil.getBtnRemove(`Remove ${itemState.name}`)
 			.vee.onn("click", () => this._parent.removeItem(itemState.id));
 
-		return veT`<div class="ve-charsheet__item-row ${itemState.isEquipped ? "ve-charsheet__item-row--equipped" : ""}">
+		return veT`<div class="ve-charsheet__item-row ${itemState.isEquipped && itemState.quantity !== 0 ? "ve-charsheet__item-row--equipped" : ""}">
 			<div class="ve-flex-v-center no-print">${this._getItemControls(itemState, item)}</div>
 			<div class="ve-charsheet__item-name">${this._getItemName(itemState, item)}</div>
 			${iptQty}
@@ -686,7 +692,7 @@ export class CharSheetUiStats {
 	}
 
 	_getItemControls (itemState, item) {
-		if (itemState.isCustom) return `<span class="ve-charsheet__item-toggle-spacer"></span><span class="ve-charsheet__item-toggle-spacer"></span>`;
+		if (itemState.isCustom || itemState.quantity === 0) return `<span class="ve-charsheet__item-toggle-spacer"></span><span class="ve-charsheet__item-toggle-spacer"></span>`;
 		const isEquippable = item && (item.weapon || item.armor || ["LA", "MA", "HA", "S", "M", "R"].includes(item.type?.split("|")[0]) || item.reqAttune || item.bonusAc || item.ability);
 		const btnEquip = veT`<button class="ve-btn ve-btn-xxs ve-btn-default ve-charsheet__item-toggle ${itemState.isEquipped ? "ve-active" : ""}" title="${itemState.isEquipped ? "Equipped (click to unequip)" : "Not equipped (click to equip)"}" ${isEquippable ? "" : "disabled"}><span class="glyphicon glyphicon-hand-up"></span></button>`
 			.vee.onn("click", () => this._parent.toggleItemEquipped(itemState.id));

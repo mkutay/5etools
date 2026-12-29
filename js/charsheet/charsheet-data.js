@@ -210,7 +210,11 @@ export class CharSheetData {
 		}
 		if (filterExpression) this._modalFiltersFiltered.add(modalFilter);
 		else this._modalFiltersFiltered.delete(modalFilter);
-		return modalFilter.pGetUserSelection({filterExpression, ...opts});
+		modalFilter.resetSearch();
+		const selection = await modalFilter.pGetUserSelection({filterExpression, ...opts});
+		// The same picker can be opened for another choice or character after cancellation.
+		if (Array.isArray(selection) && !selection.length) modalFilter.resetSelection();
+		return selection;
 	}
 
 	getModalFilterRaces ({sources}) {
@@ -262,12 +266,14 @@ export class CharSheetData {
 		});
 	}
 
-	getModalFilterClasses ({sources}) {
+	getModalFilterClasses ({sources, selectedClass = null}) {
+		// An existing class may come from a disabled book. Keep its row for the subclass picker only.
+		const extra = selectedClass && !this.constructor._isSourceAllowed(sources, selectedClass.source) ? selectedClass : null;
 		return this._getCachedModalFilter({
-			ident: "classes",
+			ident: extra ? `classes__${this.constructor._getKey(extra.name, extra.source)}` : "classes",
 			sources,
 			fnCreate: () => {
-				const allData = this._getFiltered(this._classes, sources)
+				const allData = (extra ? [extra] : this._getFiltered(this._classes, sources))
 					.map(cls => ({...cls, subclasses: this._getFiltered(cls.subclasses, sources)}));
 				return new ModalFilterClasses({namespace: "charsheet.classes", allData});
 			},

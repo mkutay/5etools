@@ -274,18 +274,24 @@ export class ModalFilterBase {
 				resolve(checked);
 
 				doClose(true);
-
-				// region reset selection state
-				if (this._filterCache.cbSelAll) this._filterCache.cbSelAll.vee.prop("checked", false);
-				this._filterCache.list.items.forEach(it => {
-					if (it.data.cbSel) it.data.cbSel.checked = false;
-					it.ele.classList.remove("list-multi-selected");
-				});
-				// endregion
+				this.resetSelection();
 			});
 
 			await UiUtil.pDoForceFocus(this._filterCache.iptSearch[0]);
 		});
+	}
+
+	resetSelection () {
+		if (!this._filterCache) return;
+		if (this._filterCache.cbSelAll) this._filterCache.cbSelAll.vee.prop("checked", false);
+		this._filterCache.list.items.forEach(it => {
+			if (it.data.cbSel) it.data.cbSel.checked = false;
+			it.ele.classList.remove("list-multi-selected");
+		});
+	}
+
+	resetSearch () {
+		this._filterCache?.iptSearch.vee.val("").vee.trigger("instantKeyup");
 	}
 
 	async _pGetShowModal (resolve) {

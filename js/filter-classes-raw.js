@@ -106,8 +106,7 @@ export class ModalFilterClasses extends ModalFilterBase {
 				resolve(MiscUtil.copyFast(out));
 
 				doClose(true);
-
-				ModalFilterClasses._doListDeselectAll(this._filterCache.list);
+				this.resetSelection();
 			});
 
 			// Since the UI gets moved to a new filter window on every call to this method, this state modification is correct.
@@ -161,6 +160,10 @@ export class ModalFilterClasses extends ModalFilterBase {
 
 			await UiUtil.pDoForceFocus(this._filterCache.iptSearch);
 		});
+	}
+
+	resetSelection () {
+		if (this._filterCache) ModalFilterClasses._doListDeselectAll(this._filterCache.list);
 	}
 
 	async pPreloadHidden (eleModalInner) {

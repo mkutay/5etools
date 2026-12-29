@@ -710,6 +710,8 @@ export class CharSheetUiBuild {
 		};
 		this._addHookDerived("choiceSlots", hk);
 		this._addHookDerived("pendingChoices", hk);
+		// ASI labels show current scores even when the available choices have not changed.
+		if (isGroupByClass) this._addHookDerived("abilities", hk);
 		this._parent._addHookBase("choices", hk);
 		hk();
 
@@ -870,7 +872,7 @@ export class CharSheetUiBuild {
 				const nxt = [...picks];
 				nxt[i] = uid;
 				// Clear any choices made for the previously-chosen feat
-				this._parent.setChoice(slot.key, nxt, {prefixesPrune: [`${slot.key}|`]});
+				this._parent.setChoice(slot.key, nxt, {prefixesPrune: [`${slot.key}|${i}|`]});
 			},
 		}));
 		return veT`<div class="ve-flex-col">${rows}</div>`;
@@ -887,7 +889,8 @@ export class CharSheetUiBuild {
 					filterExpression,
 				});
 				if (!selected) return;
-				fnSet(`${selected.name}|${selected.values.sourceJson}`.toLowerCase());
+				const uid = `${selected.name}|${selected.values.sourceJson}`.toLowerCase();
+				if (uid !== uidCur) fnSet(uid);
 			},
 		});
 		return veT`<div class="ve-flex-v-center ve-charsheet__list-row">
@@ -897,7 +900,7 @@ export class CharSheetUiBuild {
 	}
 
 	_renderSlotBody_entityList ({slot, tag, fnGetEntity, fnGetModal}) {
-		const picks = this._parent.getChoice(slot.key).filter(Boolean);
+		const picks = this._parent.getChoice(slot.key).slice(0, slot.count).filter(Boolean);
 
 		const rows = picks.map(uid => {
 			const ent = fnGetEntity(uid);

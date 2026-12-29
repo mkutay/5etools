@@ -41,8 +41,12 @@ export class CharSheetUiSpells {
 	/* -------------------------------------------- */
 
 	_getCasterFilterExpression (caster) {
-		const maxLevel = Math.max(caster.maxSpellLevel, 0);
-		return `class=${caster.className}|level=${[...new Array(maxLevel + 1)].map((_, i) => i).join(";")}`;
+		const list = caster.castingSubclass
+			? `subclass=${caster.className}: ${caster.castingSubclass.name}`
+			: `class=${caster.className}`;
+		const levels = Array.from({length: caster.maxSpellLevel + 1}, (_, i) => i)
+			.filter(level => level || caster.cantripsKnown);
+		return `${list}|level=${levels.join(";")}`;
 	}
 
 	_render_header (wrp) {
