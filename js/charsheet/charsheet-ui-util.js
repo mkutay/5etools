@@ -1,3 +1,5 @@
+import {CharSheetConsts} from "./charsheet-consts.js";
+
 /** Small rendering/rolling helpers shared by the character sheet's pages. */
 export class CharSheetUiUtil {
 	static getRollerName (state) { return state.name?.trim() || "Character"; }
@@ -39,8 +41,93 @@ export class CharSheetUiUtil {
 
 	// region Rendering
 
-	static getEntityLinkHtml ({tag, name, source, displayText = null}) {
+	static getEntityLinkHtml ({tag, name, source, displayText = null, ixChapter = null}) {
+		if (tag === "quickref") return Renderer.get().render(`{@quickref ${name}||${ixChapter}||${displayText || name}}`);
 		return Renderer.get().render(`{@${tag} ${name}|${source}${displayText ? `|${displayText}` : ""}}`);
+	}
+
+	static getClassLinkHtml (cls, subclass = null) {
+		const name = subclass?.shortName || subclass?.name;
+		const suffix = subclass ? `|${name}|${name}|${subclass.source}` : "";
+		return Renderer.get().render(`{@class ${cls.name}|${cls.source}${suffix}}`);
+	}
+
+	static getClassNameHtml (cls, subclass) {
+		const name = this.getClassLinkHtml(cls);
+		return subclass ? `${name} (${this.getClassLinkHtml(cls, subclass)})` : name;
+	}
+
+	/** Only link known choices. Free-form proficiencies can contain arbitrary names. */
+	static getChoiceReference ({type, value, data}) {
+		if (!value) return null;
+		switch (type) {
+			case CharSheetConsts.CHOICE_TYPE_SKILL_TOOL_LANGUAGE: {
+				const [kind, ...rest] = value.split(":");
+				return this.getChoiceReference({type: kind, value: rest.join(":"), data});
+			}
+			case CharSheetConsts.CHOICE_TYPE_SKILL:
+			case CharSheetConsts.CHOICE_TYPE_EXPERTISE:
+				return CharSheetConsts.SKILLS.includes(value) ? {tag: "skill", name: value.toTitleCase(), source: Parser.SRC_PHB} : null;
+			case CharSheetConsts.CHOICE_TYPE_LANGUAGE: {
+				const name = Parser.LANGUAGES_ALL.find(it => it.toLowerCase() === value);
+				if (!name) return null;
+				const isDialect = ["Aquan", "Auran", "Ignan", "Terran"].includes(name);
+				return {tag: "language", name: isDialect ? "Primordial" : name, source: Parser.SRC_PHB, displayText: name.toTitleCase()};
+			}
+			case CharSheetConsts.CHOICE_TYPE_ARMOR:
+			case CharSheetConsts.CHOICE_TYPE_WEAPON:
+			case CharSheetConsts.CHOICE_TYPE_TOOL: {
+				if (type === CharSheetConsts.CHOICE_TYPE_ARMOR && CharSheetConsts.ARMOR_PROFS.includes(value)) {
+					if (value === "shield") return {tag: "item", name: "Shield", source: Parser.SRC_PHB, displayText: "Shields"};
+					return {tag: "quickref", name: "Armor and Shields", ixChapter: 1, displayText: `${value.toTitleCase()} Armor`};
+				}
+				if (type === CharSheetConsts.CHOICE_TYPE_WEAPON && CharSheetConsts.WEAPON_PROFS.includes(value)) {
+					return {tag: "quickref", name: "Weapon Proficiency", ixChapter: 1, displayText: `${value.toTitleCase()} Weapons`};
+				}
+				const item = data.getItem(value.includes("|") ? value : {name: value, source: Parser.SRC_PHB});
+				return item ? {tag: "item", name: item.name, source: item.source} : null;
+			}
+			case CharSheetConsts.CHOICE_TYPE_SPELL: {
+				const spell = data.getSpell(value);
+				return spell ? {tag: "spell", name: spell.name, source: spell.source} : null;
+			}
+			default: return null;
+		}
+	}
+
+	/** Keep the native select independent of the link, including on touch devices. */
+	static getSelectWithPreview (sel, fnGetReference) {
+		const wrp = veT`<span class="ve-charsheet__select-preview">${sel}</span>`;
+		const update = () => {
+			wrp.querySelector(".ve-charsheet__preview")?.remove();
+			const ref = fnGetReference(sel.value);
+			if (!ref) return;
+			const link = veT`${this.getEntityLinkHtml(ref)}`;
+			link.classList.add("ve-charsheet__preview");
+			link.setAttribute("aria-label", `Preview ${ref.displayText || ref.name}`);
+			link.innerHTML = `<span aria-hidden="true" class="glyphicon glyphicon-eye-open"></span>`;
+			// Skills use a clickable hover span instead of a page link.
+			if (link.hasAttribute("data-vet-is-faux-page")) {
+				link.setAttribute("role", "button");
+				link.tabIndex = 0;
+				link.addEventListener("keydown", evt => {
+					if (evt.key !== "Enter" && evt.key !== " ") return;
+					evt.preventDefault();
+					link.click();
+				});
+			}
+			wrp.append(link);
+		};
+		sel.addEventListener("change", update);
+		update();
+		return wrp;
+	}
+
+	static getHomebrewButton ({name, entry, fnEdit, isShowTag = false}) {
+		return veT`<button class="ve-charsheet__link-btn" aria-label="Edit ${name.qq()}" ${Renderer.hover.getInlineHover(entry).html}>
+			${name.qq()}${isShowTag ? ` <span class="ve-charsheet__tag-homebrew" aria-label="Homebrew">HB</span>` : ""}
+		</button>`
+			.vee.onn("click", fnEdit);
 	}
 
 	/** Render a feature from `CharSheetCalc` as a hoverable link. */

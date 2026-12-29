@@ -286,7 +286,7 @@ export class CharSheetUi extends BaseComponent {
 
 		const picked = await InputUiUtil.pGetUserMultipleChoice({
 			title: "Choose Sources",
-			htmlDescription: `<div class="ve-mb-2">Choose which books to use for new options. Existing choices stay on your sheet.</div>`,
+			htmlDescription: `<div class="ve-mb-2">Choose books and homebrew for new options. Existing choices stay on your sheet.</div>`,
 			values,
 			defaults: values.map((src, ix) => current.has(src.toLowerCase()) ? ix : null).filter(it => it != null),
 			fnDisplay: src => `${Parser.sourceJsonToFull(src)} (${Parser.sourceJsonToAbv(src)})`,

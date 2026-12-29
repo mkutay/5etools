@@ -124,10 +124,11 @@ class CharSheetPage {
 			new ContextUtil.Action("Duplicate Character", () => this._pDoDuplicate()),
 			new ContextUtil.Action("Import from File", () => this._pDoImport()),
 			new ContextUtil.Action("Export to File", () => this._doExport()),
+			new ContextUtil.Action("Homebrew Files", () => this._pDoManageBrew()),
 			null,
 			new ContextUtil.Action("Delete Character", () => this._pDoDelete(), {style: "text-danger"}),
 		]);
-		const btnManage = veT`<button class="ve-btn ve-btn-xs ve-btn-default" title="Manage characters" aria-expanded="false">Manage <span class="ve-caret"></span></button>`
+		const btnManage = veT`<button class="ve-btn ve-btn-xs ve-btn-default" title="Manage characters and homebrew files" aria-expanded="false">Manage <span class="ve-caret"></span></button>`
 			.vee.onn("click", evt => {
 				if (menu.isOpen()) return menu.close();
 				const {bottom, right} = btnManage.getBoundingClientRect();
@@ -135,8 +136,6 @@ class CharSheetPage {
 			});
 		menu.on("open", () => btnManage.vee.attr("aria-expanded", "true"));
 		menu.on("close", () => btnManage.vee.attr("aria-expanded", "false"));
-		const btnHomebrew = veT`<button class="ve-btn ve-btn-xs ve-btn-default" title="Load homebrew files (races, classes, items, ...) to use on the sheet, as on the rest of the site"><span aria-hidden="true" class="glyphicon glyphicon-cloud-download"></span><span class="ve-mobile-xs__hidden"> Homebrew</span></button>`
-			.vee.onn("click", () => this._pDoManageBrew());
 		const btnPrint = veT`<button class="ve-btn ve-btn-xs ve-btn-default" title="Print or save as PDF" aria-label="Print or save as PDF"><span aria-hidden="true" class="glyphicon glyphicon-print"></span><span class="ve-mobile-xs__hidden"> Print</span></button>`
 			.vee.onn("click", () => window.print());
 
@@ -144,7 +143,6 @@ class CharSheetPage {
 			${this._selCharacter}
 			<div class="ve-btn-group">${btnNew}${btnManage}</div>
 			<span class="ve-ml-auto ve-small ve-muted ve-mobile-sm__hidden">Autosaves in this browser</span>
-			${btnHomebrew}
 			${btnPrint}
 		</div>`;
 	}

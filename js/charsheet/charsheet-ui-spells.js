@@ -1,3 +1,4 @@
+import {CharSheetHomebrew} from "./charsheet-homebrew.js";
 import {CharSheetUiUtil} from "./charsheet-ui-util.js";
 import {CharSheetUiModals} from "./charsheet-ui-modals.js";
 
@@ -57,6 +58,7 @@ export class CharSheetUiSpells {
 		const rows = casters.map(caster => {
 			// e.g. "Way of the Four Elements" monks cast set spells, and have no spell list of their own
 			const hasSpellList = !!(caster.casterProgression || caster.cantripsKnown);
+			const cls = {name: caster.className, source: caster.classSource};
 
 			const btnAdd = !hasSpellList ? null : veT`<button class="ve-btn ve-btn-xs ve-btn-primary no-print" title="Add spells from the ${caster.className.qq()} spell list"><span aria-hidden="true" class="glyphicon glyphicon-plus"></span> Add ${caster.className.qq()} Spells</button>`
 				.vee.onn("click", () => this._parent.pAddSpells({filterExpression: this._getCasterFilterExpression(caster), classId: caster.classId}));
@@ -76,7 +78,7 @@ export class CharSheetUiSpells {
 
 			return veT`<div class="ve-charsheet__spell-header">
 				<div class="ve-charsheet__spell-header-name">
-					<div class="ve-charsheet__spell-stat-val">${caster.name.qq()}</div>
+					<div class="ve-charsheet__spell-stat-val">${CharSheetUiUtil.getClassNameHtml(cls, caster.castingSubclass)}</div>
 					<div class="ve-charsheet__attr-label">Class</div>
 				</div>
 				<div class="ve-charsheet__spell-header-stats">
@@ -95,7 +97,7 @@ export class CharSheetUiSpells {
 
 		const btnAddAny = veT`<button class="ve-btn ve-btn-xs ve-btn-default no-print"><span aria-hidden="true" class="glyphicon glyphicon-plus"></span> ${casters.length ? "Add Any Spell" : "Add Spells"}</button>`
 			.vee.onn("click", () => this._parent.pAddSpells());
-		const btnAddCustom = CharSheetUiUtil.getBtnIcon({icon: "glyphicon glyphicon-pencil", title: "Add a homebrew spell which is not in the spell list", clazz: "ve-btn-default ve-btn-xs", text: "Custom Spell"})
+		const btnAddCustom = CharSheetUiUtil.getBtnIcon({icon: "glyphicon glyphicon-plus", title: "Add a homebrew spell", text: "Custom Spell"})
 			.vee.onn("click", () => this._pEditCustomSpell(null));
 
 		wrp.vee.appends(veT`<div class="ve-flex-col">
@@ -103,7 +105,7 @@ export class CharSheetUiSpells {
 			${htmlOther}
 			${cntUnassigned ? `<div class="ve-charsheet__banner no-print">Choose a class for ${cntUnassigned === 1 ? "the unlinked spell" : `${cntUnassigned} unlinked spells`} to update class totals.</div>` : null}
 			<div class="ve-charsheet__controls ve-mb-2 no-print">
-				<div class="ve-flex-v-center ve-charsheet__box-controls">${btnAddAny}${btnAddCustom}</div>
+				<div class="ve-btn-group">${btnAddAny}${btnAddCustom}</div>
 				${casters.some(it => it.preparedCount != null) ? `<span class="ve-small ve-muted">Click a spell's circle to prepare it.</span>` : null}
 				${!casters.length && !spells.length ? `<span class="ve-small ve-muted">Spells granted by character features appear here automatically.</span>` : null}
 			</div>
@@ -145,10 +147,13 @@ export class CharSheetUiSpells {
 	}
 
 	_getCustomSpellName (sp) {
-		return veT`<span>
-			${veT`<button class="ve-charsheet__link-btn" title="${CharSheetUiUtil.getTitle([sp.notes, "Homebrew spell (click to edit)"]).qq()}">${sp.name.qq()}</button>`.vee.onn("click", () => this._pEditCustomSpell(sp.id))}
-			<span class="ve-charsheet__tag-homebrew" title="Homebrew">HB</span>
-		</span>`;
+		const entry = CharSheetHomebrew.getPreviewEntry({
+			name: sp.name,
+			kind: sp.level ? "spell" : "cantrip",
+			details: [sp.level ? `Level ${sp.level}` : null, sp.className, sp.isConcentration ? "Concentration" : null, sp.isRitual ? "Ritual" : null],
+			text: sp.notes,
+		});
+		return CharSheetUiUtil.getHomebrewButton({name: sp.name, entry, fnEdit: () => this._pEditCustomSpell(sp.id), isShowTag: true});
 	}
 
 	async _pEditCustomSpell (id) {

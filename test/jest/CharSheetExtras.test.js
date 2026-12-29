@@ -7,6 +7,7 @@ import {CharSheetCalc} from "../../js/charsheet/charsheet-calc.js";
 import {CharSheetEquipmentUtil} from "../../js/charsheet/charsheet-equipment.js";
 import {CharSheetHomebrew} from "../../js/charsheet/charsheet-homebrew.js";
 import {CharSheetResources} from "../../js/charsheet/charsheet-resources.js";
+import {CharSheetUiUtil} from "../../js/charsheet/charsheet-ui-util.js";
 
 /* -------------------------------------------- */
 
@@ -255,8 +256,23 @@ describe("Homebrew", () => {
 
 	it("Should add homebrew features, with limited uses", () => {
 		const d = getDerived({...base, customFeatures: [{id: "x", name: "Raven's Blessing", text: "Reroll a save.", uses: 2, recharge: CharSheetResources.RECHARGE_SHORT}]});
-		expect(d.features.find(it => it.customId === "x").name).toBe("Raven's Blessing");
-		expect(d.resources.find(it => it.id === "custom:x")).toMatchObject({max: 2, recharge: CharSheetResources.RECHARGE_SHORT});
+		const feature = d.features.find(it => it.customId === "x");
+		expect(feature.name).toBe("Raven's Blessing");
+		expect(d.resources.find(it => it.id === "custom:x")).toMatchObject({customId: "x", max: 2, recharge: CharSheetResources.RECHARGE_SHORT, entry: feature.entry});
+		expect(feature.entry.entries[0]).toContain("2 uses · Short or long rest");
+	});
+
+	it("Should allow explicit references in previews and keep other player text literal", () => {
+		const entry = CharSheetHomebrew.getFeatureEntry({
+			name: "<Charm> & {@spell Aid}",
+			text: "Cast {@spell Misty Step} with {@item Thieves' Tools|PHB}.\n<b>Once</b> {@link example|https://example.com}",
+		});
+		expect(entry.name).toBe("&lt;Charm&gt; &amp; &#123;@spell Aid&#125;");
+		expect(entry.entries).toEqual([
+			"{@i Homebrew feature}",
+			"Cast {@spell Misty Step} with {@item Thieves' Tools|PHB}.",
+			"&lt;b&gt;Once&lt;/b&gt; &#123;@link example|https://example.com&#125;",
+		]);
 	});
 
 	it("Should work out homebrew attacks", () => {
@@ -283,6 +299,19 @@ describe("Homebrew", () => {
 	it("Should describe modifiers", () => {
 		expect(CharSheetHomebrew.getModifierDescription({target: "ac", value: 1})).toBe("+1 Armor Class");
 		expect(CharSheetHomebrew.getModifierDescription({target: "resist", value: "fire"})).toBe("Damage resistance: Fire");
+	});
+});
+
+describe("Character sheet links", () => {
+	it("Should only link known choices and respect explicit sources", () => {
+		const getRef = (type, value) => CharSheetUiUtil.getChoiceReference({type, value, data: DATA});
+		expect(getRef("skillToolLanguage", "skill:arcana")).toEqual({tag: "skill", name: "Arcana", source: "PHB"});
+		expect(getRef("language", "auran")).toMatchObject({tag: "language", name: "Primordial", displayText: "Auran"});
+		expect(getRef("weapon", "+1 longsword|dmg")).toEqual({tag: "item", name: "+1 Longsword", source: "DMG"});
+		expect(getRef("spell", "thaumaturgy|phb")).toEqual({tag: "spell", name: "Thaumaturgy", source: "PHB"});
+		expect(getRef("language", "secret code")).toBeNull();
+		expect(getRef("tool", "unlisted tool")).toBeNull();
+		expect(getRef("skill", "")).toBeNull();
 	});
 });
 
