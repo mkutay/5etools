@@ -13,36 +13,7 @@ export class CharSheetConsts {
 	static ABILITY_SCORE_DEFAULT = 10;
 	static ATTUNEMENT_MAX = 3;
 
-	static STANDARD_ARRAY = [15, 14, 13, 12, 10, 8];
-
-	static POINT_BUY_BUDGET = 27;
-	static POINT_BUY_COSTS = {
-		8: 0,
-		9: 1,
-		10: 2,
-		11: 3,
-		12: 4,
-		13: 5,
-		14: 7,
-		15: 9,
-	};
-
 	static ABILITY_METHOD_MANUAL = "manual";
-	static ABILITY_METHOD_ARRAY = "array";
-	static ABILITY_METHOD_POINT_BUY = "pointbuy";
-	static ABILITY_METHOD_ROLLED = "rolled";
-	static ABILITY_METHODS = [
-		this.ABILITY_METHOD_MANUAL,
-		this.ABILITY_METHOD_ARRAY,
-		this.ABILITY_METHOD_POINT_BUY,
-		this.ABILITY_METHOD_ROLLED,
-	];
-	static ABILITY_METHOD_TO_FULL = {
-		[this.ABILITY_METHOD_MANUAL]: "Manual",
-		[this.ABILITY_METHOD_ARRAY]: "Standard Array",
-		[this.ABILITY_METHOD_POINT_BUY]: "Point Buy",
-		[this.ABILITY_METHOD_ROLLED]: "Roll (4d6, drop lowest)",
-	};
 
 	static HP_METHOD_AVERAGE = "average";
 	static HP_METHOD_ROLLED = "rolled";

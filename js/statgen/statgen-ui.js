@@ -37,6 +37,7 @@ export class StatGenUi extends BaseComponent {
 	 * @param opts.feats
 	 * @param [opts.tabMetasAdditional]
 	 * @param [opts.isCharacterMode] Disables some functionality (e.g. changing number of ability scores)
+	 * @param [opts.isScoresOnly] Compact editor for a host which supplies its own character bonuses.
 	 * @param [opts.isFvttMode]
 	 * @param [opts.modalFilterRaces]
 	 * @param [opts.modalFilterBackgrounds]
@@ -47,7 +48,9 @@ export class StatGenUi extends BaseComponent {
 		super();
 		opts = opts || {};
 
-		TabUiUtilSide.decorate(this, {isInitMeta: true});
+		this._isScoresOnly = !!opts.isScoresOnly;
+		const tabs = this._isScoresOnly ? TabUiUtil : TabUiUtilSide;
+		tabs.decorate(this, {isInitMeta: true});
 
 		this._races = opts.races;
 		this._backgrounds = opts.backgrounds;
@@ -73,9 +76,11 @@ export class StatGenUi extends BaseComponent {
 			this._IX_TAB_MANUAL = cnt;
 		}
 
-		this._modalFilterRaces = opts.modalFilterRaces || new ModalFilterRaces({namespace: "statgen.races", isRadio: true, allData: this._races});
-		this._modalFilterBackgrounds = opts.modalFilterBackgrounds || new ModalFilterBackgrounds({namespace: "statgen.backgrounds", isRadio: true, allData: this._backgrounds});
-		this._modalFilterFeats = opts.modalFilterFeats || new ModalFilterFeats({namespace: "statgen.feats", isRadio: true, allData: this._feats});
+		if (!this._isScoresOnly) {
+			this._modalFilterRaces = opts.modalFilterRaces || new ModalFilterRaces({namespace: "statgen.races", isRadio: true, allData: this._races});
+			this._modalFilterBackgrounds = opts.modalFilterBackgrounds || new ModalFilterBackgrounds({namespace: "statgen.backgrounds", isRadio: true, allData: this._backgrounds});
+			this._modalFilterFeats = opts.modalFilterFeats || new ModalFilterFeats({namespace: "statgen.feats", isRadio: true, allData: this._feats});
+		}
 
 		this._isLevelUp = !!opts.existingScores;
 		this._existingScores = opts.existingScores;
@@ -89,6 +94,11 @@ export class StatGenUi extends BaseComponent {
 		// endregion
 
 		this._isSettingStateFromOverwrite = false;
+
+		this._addHookBase("pb_isCustom", () => {
+			// A non-custom budget is read-only, so restore it along with the costs.
+			if (!this._state.pb_isCustom) this._proxyAssignSimple("state", this._getDefaultStatePointBuyCosts());
+		});
 	}
 
 	get MODES () { return this._MODES; }
@@ -174,19 +184,14 @@ export class StatGenUi extends BaseComponent {
 
 		return {
 			mode: this._MODES[this.ixActiveTab || 0],
-			totals: {
-				rolled: this._getTotals_rolled(),
-				array: this._getTotals_array(),
-				pointbuy: this._getTotals_pb(),
-				manual: this._getTotals_manual(),
-			},
+			totals: Object.fromEntries(StatGenUi._MODES.map(mode => [mode, this._getTotals(mode)])),
 		};
 	}
 
-	_getTotals_rolled () { return Parser.ABIL_ABVS.mergeMap(ab => ({[ab]: this._rolled_getTotalScore(ab)})); }
-	_getTotals_array () { return Parser.ABIL_ABVS.mergeMap(ab => ({[ab]: this._array_getTotalScore(ab)})); }
-	_getTotals_pb () { return Parser.ABIL_ABVS.mergeMap(ab => ({[ab]: this._pb_getTotalScore(ab)})); }
-	_getTotals_manual () { return Parser.ABIL_ABVS.mergeMap(ab => ({[ab]: this._manual_getTotalScore(ab)})); }
+	_getTotals (mode) {
+		return Object.fromEntries(Parser.ABIL_ABVS.map(ab => [ab, this._getTotalScore(ab, mode)]));
+	}
+
 	_getTotals_levelUp () { return Parser.ABIL_ABVS.mergeMap(ab => ({[ab]: this._levelUp_getTotalScore(ab)})); }
 
 	addHook (hookProp, prop, hook) { return this._addHook(hookProp, prop, hook); }
@@ -198,6 +203,7 @@ export class StatGenUi extends BaseComponent {
 	addHookActiveTag (hook) { this._addHookActiveTab(hook); }
 
 	async pInit () {
+		if (this._isScoresOnly) return;
 		await this._modalFilterRaces.pPopulateHiddenWrapper();
 		await this._modalFilterBackgrounds.pPopulateHiddenWrapper();
 		await this._modalFilterFeats.pPopulateHiddenWrapper();
@@ -245,6 +251,10 @@ export class StatGenUi extends BaseComponent {
 		for (let i = 0; i < this._state.rolled_rollCount; i++) {
 			const meta = {};
 			meta.total = wrpTree.tree.evl(meta);
+			if (!Number.isFinite(meta.total) || (this._isScoresOnly && !Number.isInteger(meta.total))) {
+				this._rollIptFormula.vee.addClass("form-control--error");
+				return;
+			}
 			rolls.push(meta);
 		}
 		rolls.sort((a, b) => SortUtil.ascSort(b.total, a.total));
@@ -308,6 +318,24 @@ export class StatGenUi extends BaseComponent {
 		this._addHookBase("common_cntFeatsCustom", () => this._state.common_pulseAsi = !this._state.common_pulseAsi);
 	}
 
+	_setRolls (rolls) { this._state.rolled_rolls = rolls; }
+
+	_assignScore (ab, ix, mode) {
+		const prop = this.constructor._getBaseProp(ab, mode);
+		const prev = Parser.ABIL_ABVS.map(it => this.constructor._getBaseProp(it, mode)).find(it => this._state[it] === ix);
+		// On a character sheet all six abilities have scores, so swap the two assignments.
+		this._proxyAssignSimple("state", {
+			...(prev ? {[prev]: this._isScoresOnly ? this._state[prop] : null} : {}),
+			[prop]: ~ix ? ix : null,
+		});
+	}
+
+	_randomlyAssign (mode) {
+		const abs = [...Parser.ABIL_ABVS].shuffle();
+		const count = mode === "rolled" ? this._state.rolled_rolls.length : StatGenUi._STANDARD_ARRAY.length;
+		this._proxyAssignSimple("state", Object.fromEntries(abs.map((ab, i) => [this.constructor._getBaseProp(ab, mode), i < count ? i : null])));
+	}
+
 	_render_getStgRolledHeader () {
 		this._rollIptFormula = ComponentUiUtil.getIptStr(this, "rolled_formula")
 			.vee.addClass("ve-text-center")
@@ -324,11 +352,12 @@ export class StatGenUi extends BaseComponent {
 			.vee.onn("change", () => this._rollIptFormula.vee.removeClass("form-control--error"));
 
 		const lockRoll = new VeLock();
-		const btnRoll = veT`<button class="ve-btn ve-btn-primary ve-bold">Roll</button>`
+		const btnRoll = veT`<button class="ve-btn ve-btn-primary ve-bold" title="Roll ability scores">Roll</button>`
 			.vee.onn("click", async () => {
 				try {
 					await lockRoll.pLock();
-					this._state.rolled_rolls = await this._roll_pGetRolledStats();
+					const rolls = await this._roll_pGetRolledStats();
+					if (rolls) this._setRolls(rolls);
 				} finally {
 					lockRoll.unlock();
 				}
@@ -336,13 +365,7 @@ export class StatGenUi extends BaseComponent {
 
 		const btnRandom = veT`<button class="ve-btn ve-btn-xs ve-btn-default ve-mt-2">Randomly Assign</button>`
 			.vee.hide()
-			.vee.onn("click", () => {
-				const abs = [...Parser.ABIL_ABVS].shuffle();
-				abs.forEach((ab, i) => {
-					const {propAbilSelectedRollIx} = this.constructor._rolled_getProps(ab);
-					this._state[propAbilSelectedRollIx] = i;
-				});
-			});
+			.vee.onn("click", () => this._randomlyAssign("rolled"));
 
 		const wrpRolled = veT`<div class="ve-flex-v-center ve-mr-auto ve-statgen-rolled__wrp-results ve-py-1"></div>`;
 		const wrpTotal = veT`<div class="ve-muted ve-small ve-italic ve-text-right ve-pr-1 ve-help-subtle" title="The sum total of the above rolls."></div>`;
@@ -357,8 +380,8 @@ export class StatGenUi extends BaseComponent {
 
 			wrpRolled.vee.html(this._state.rolled_rolls.map((it, i) => {
 				const cntPrevRolls = this._state.rolled_rolls.slice(0, i).filter(r => r.total === it.total).length;
-				return `<div class="ve-px-3 ve-py-1 ve-help-subtle ve-flex-vh-center" title="${it.text}"><div class="ve-muted">[</div><div class="ve-flex-vh-center ve-statgen-rolled__disp-result">${it.total}${cntPrevRolls ? Parser.numberToSubscript(cntPrevRolls) : ""}</div><div class="ve-muted">]</div></div>`;
-			}));
+				return `<div class="ve-px-3 ve-py-1 ve-help-subtle ve-flex-vh-center" title="${(it.txt || "").qq()}"><div class="ve-muted">[</div><div class="ve-flex-vh-center ve-statgen-rolled__disp-result">${it.total}${cntPrevRolls ? Parser.numberToSubscript(cntPrevRolls) : ""}</div><div class="ve-muted">]</div></div>`;
+			}).join(""));
 			wrpTotal.vee.txt(`Total: ${this._state.rolled_rolls.map(roll => roll.total).sum()}`);
 		};
 		this._addHookBase("rolled_rolls", hkRolled);
@@ -382,13 +405,7 @@ export class StatGenUi extends BaseComponent {
 
 	_render_getStgArrayHeader () {
 		const btnRandom = veT`<button class="ve-btn ve-btn-xs ve-btn-default">Randomly Assign</button>`
-			.vee.onn("click", () => {
-				const abs = [...Parser.ABIL_ABVS].shuffle();
-				abs.forEach((ab, i) => {
-					const {propAbilSelectedScoreIx} = this.constructor._array_getProps(ab);
-					this._state[propAbilSelectedScoreIx] = i;
-				});
-			});
+			.vee.onn("click", () => this._randomlyAssign("array"));
 
 		return veT`<div class="ve-flex-col ve-mb-3 ve-mr-auto">
 			<div class="ve-mb-2">Assign these numbers to your abilities as desired:</div>
@@ -406,7 +423,7 @@ export class StatGenUi extends BaseComponent {
 	_doReset () {
 		if (this._isLevelUp) return; // Should never occur
 
-		const nxtState = this._getDefaultStateCommonResettable();
+		const nxtState = this._isScoresOnly ? {} : this._getDefaultStateCommonResettable();
 
 		switch (this.ixActiveTab) {
 			case this._IX_TAB_NONE: Object.assign(nxtState, this._getDefaultStateNoneResettable()); break;
@@ -549,14 +566,14 @@ export class StatGenUi extends BaseComponent {
 
 		const btnResetRules = veT`<button class="ve-btn ve-btn-danger ve-btn-xs ve-mr-2">Reset</button>`
 			.vee.onn("click", () => {
-				this._state.pb_rules = this._getDefaultStatePointBuyCosts().pb_rules;
+				this._proxyAssignSimple("state", this._getDefaultStatePointBuyCosts());
 			});
 
 		const menuCustom = ContextUtil.getMenu([
 			new ContextUtil.Action(
 				"Export as Code",
 				async () => {
-					await MiscUtil.pCopyTextToClipboard(this._serialize_pb_rules());
+					await MiscUtil.pCopyTextToClipboard(JSON.stringify(this._getPointBuyRules()));
 					JqueryUtil.showCopiedEffect(btnContext);
 				},
 			),
@@ -568,15 +585,7 @@ export class StatGenUi extends BaseComponent {
 					const parsed = this._deserialize_pb_rules(raw);
 					if (parsed == null) return;
 
-					const {pb_rules, pb_budget} = parsed;
-					this._proxyAssignSimple(
-						"state",
-						{
-							pb_rules,
-							pb_budget,
-							pb_isCustom: true,
-						},
-					);
+					this._proxyAssignSimple("state", parsed);
 					JqueryUtil.doToast("Imported!");
 				},
 			),
@@ -613,18 +622,9 @@ export class StatGenUi extends BaseComponent {
 		this._addHookBase("pb_rules", hkRules);
 		hkRules();
 
-		let lastIsCustom = this._state.pb_isCustom;
-		const hkIsCustomReset = () => {
-			stgCustomCostControls.vee.toggle(this._state.pb_isCustom);
-
-			if (lastIsCustom === this._state.pb_isCustom) return;
-			lastIsCustom = this._state.pb_isCustom;
-
-			// On resetting to non-custom, reset the rules
-			if (!this._state.pb_isCustom) this._state.pb_rules = this._getDefaultStatePointBuyCosts().pb_rules;
-		};
-		this._addHookBase("pb_isCustom", hkIsCustomReset);
-		hkIsCustomReset();
+		const hkCustomControls = () => stgCustomCostControls.vee.toggle(this._state.pb_isCustom);
+		this._addHookBase("pb_isCustom", hkCustomControls);
+		hkCustomControls();
 
 		return veT`<div class="ve-flex-col">
 			<h4>Ability Score Point Cost</h4>
@@ -655,12 +655,23 @@ export class StatGenUi extends BaseComponent {
 		</div>`;
 	}
 
-	_serialize_pb_rules () {
-		const out = [
-			this._state.pb_budget,
-			...MiscUtil.copyFast(this._state.pb_rules).map(it => [it.entity.score, it.entity.cost]),
-		];
-		return JSON.stringify(out);
+	_getPointBuyRules () {
+		return [this._state.pb_budget, ...this._state.pb_rules.map(({entity}) => [entity.score, entity.cost])];
+	}
+
+	static isValidPointBuyRules (data) {
+		if (!Array.isArray(data) || data.length < 2) return false;
+		const [budget, ...rules] = data;
+		return Number.isInteger(budget) && budget >= 0
+			&& rules.every(it => Array.isArray(it) && it.length === 2 && it.every(Number.isInteger));
+	}
+
+	_getPointBuyState ([budget, ...rules]) {
+		return {
+			pb_budget: budget,
+			pb_rules: rules.map(([score, cost]) => this._getDefaultState_pb_rule(score, cost)),
+			pb_isCustom: true,
+		};
 	}
 
 	static _DESERIALIZE_MSG_INVALID = "Code was not valid!";
@@ -674,21 +685,8 @@ export class StatGenUi extends BaseComponent {
 			return null;
 		}
 
-		if (!(json instanceof Array)) return void JqueryUtil.doToast({type: "danger", content: this.constructor._DESERIALIZE_MSG_INVALID});
-
-		const [budget, ...rules] = json;
-
-		if (isNaN(budget)) return void JqueryUtil.doToast({type: "danger", content: this.constructor._DESERIALIZE_MSG_INVALID});
-
-		if (
-			!rules
-				.every(it => it instanceof Array && it[0] != null && !isNaN(it[0]) && it[1] != null && !isNaN(it[1]))
-		) return void JqueryUtil.doToast({type: "danger", content: this.constructor._DESERIALIZE_MSG_INVALID});
-
-		return {
-			pb_budget: budget,
-			pb_rules: rules.map(it => this._getDefaultState_pb_rule(it[0], it[1])),
-		};
+		if (!this.constructor.isValidPointBuyRules(json)) return void JqueryUtil.doToast({type: "danger", content: this.constructor._DESERIALIZE_MSG_INVALID});
+		return this._getPointBuyState(json);
 	}
 
 	_render_all (wrpTab) {
@@ -712,15 +710,19 @@ export class StatGenUi extends BaseComponent {
 		// endregion
 
 		// region Point Buy stages
-		const stgPbHeader = this._render_getStgPbHeader();
-		const stgPbCustom = this._render_getStgPbCustom();
+		// Toggle a wrapper so the mobile flex layout cannot override the hidden state.
+		const stgPbHeader = veT`<div>${this._render_getStgPbHeader()}</div>`;
+		const rules = this._render_getStgPbCustom();
+		const stgPbCustom = this._isScoresOnly
+			? veT`<details class="ve-statgen-pb__rules ve-mt-2"><summary>Point costs and custom rules</summary>${rules}</details>`
+			: rules;
 		const vrPbCustom = veT`<div class="ve-vr-5 ve-mobile-lg__hidden"></div>`;
 		const hrPbCustom = veT`<hr class="ve-hr-5 ve-mobile-lg__visible">`;
 		const hkStgPb = () => {
 			stgPbHeader.vee.toggle(this.ixActiveTab === this._IX_TAB_PB);
 			stgPbCustom.vee.toggle(this.ixActiveTab === this._IX_TAB_PB);
-			vrPbCustom.vee.toggle(this.ixActiveTab === this._IX_TAB_PB);
-			hrPbCustom.vee.toggle(this.ixActiveTab === this._IX_TAB_PB);
+			vrPbCustom.vee.toggle(!this._isScoresOnly && this.ixActiveTab === this._IX_TAB_PB);
+			hrPbCustom.vee.toggle(!this._isScoresOnly && this.ixActiveTab === this._IX_TAB_PB);
 		};
 		this._addHookActiveTab(hkStgPb);
 		hkStgPb();
@@ -745,15 +747,21 @@ export class StatGenUi extends BaseComponent {
 			stgNone.vee.toggle(this.ixActiveTab === this._IX_TAB_NONE);
 			stgMain.vee.toggle(this.ixActiveTab !== this._IX_TAB_NONE);
 
-			elesRolled.forEach(ele => ele.vee.toggle(this.ixActiveTab === this._IX_TAB_ROLLED));
-			elesArray.forEach(ele => ele.vee.toggle(this.ixActiveTab === this._IX_TAB_ARRAY));
-			elesPb.forEach(ele => ele.vee.toggle(this.ixActiveTab === this._IX_TAB_PB));
-			elesManual.forEach(ele => ele.vee.toggle(this.ixActiveTab === this._IX_TAB_MANUAL));
+			const toggleInputs = (inputs, ixTab) => inputs.forEach((ele, i) => {
+				const isActive = this.ixActiveTab === ixTab;
+				ele.vee.toggle(isActive);
+				if (isActive) ele.setAttribute("aria-label", `Base ${Parser.attAbvToFull(Parser.ABIL_ABVS[i])}`);
+				else ele.removeAttribute("aria-label");
+			});
+			toggleInputs(elesRolled, this._IX_TAB_ROLLED);
+			toggleInputs(elesArray, this._IX_TAB_ARRAY);
+			toggleInputs(elesPb, this._IX_TAB_PB);
+			toggleInputs(elesManual, this._IX_TAB_MANUAL);
 		};
 		this._addHookActiveTab(hkElesMode);
 		// endregion
 
-		const btnResetRolledOrArrayOrManual = veT`<button class="ve-btn ve-btn-default ve-btn-xxs ve-relative ve-statgen-shared__btn-reset" title="Reset"><span class="glyphicon glyphicon-refresh"></span></button>`
+		const btnResetRolledOrArrayOrManual = veT`<button class="ve-btn ve-btn-default ve-btn-xxs ve-relative ve-statgen-shared__btn-reset" title="Reset" aria-label="Reset ability scores"><span aria-hidden="true" class="glyphicon glyphicon-refresh"></span></button>`
 			.vee.onn("click", () => this._doReset());
 		const hkRolledOrArray = () => btnResetRolledOrArrayOrManual.vee.toggle(this.ixActiveTab === this._IX_TAB_ROLLED || this.ixActiveTab === this._IX_TAB_ARRAY || this.ixActiveTab === this._IX_TAB_MANUAL);
 		this._addHookActiveTab(hkRolledOrArray);
@@ -761,26 +769,16 @@ export class StatGenUi extends BaseComponent {
 
 		const wrpsBase = Parser.ABIL_ABVS.map(ab => {
 			// region Rolled
-			const {propAbilSelectedRollIx} = this.constructor._rolled_getProps(ab);
+			const propAbilSelectedRollIx = this.constructor._getBaseProp(ab, "rolled");
 
 			const selRolled = veT`<select class="ve-form-control ve-input-xs form-control--minimal ve-statgen-shared__ipt ve-statgen-shared__ipt--sel"></select>`
-				.vee.onn("change", () => {
-					const ix = Number(selRolled.vee.val());
+				.vee.onn("change", () => this._assignScore(ab, Number(selRolled.vee.val()), "rolled"));
+			const optEmpty = veE({tag: "option", value: -1, txt: "\u2014"}).vee.appendTo(selRolled);
+			optEmpty.disabled = this._isScoresOnly;
 
-					const nxtState = {
-						...Parser.ABIL_ABVS
-							.map(ab => this.constructor._rolled_getProps(ab).propAbilSelectedRollIx)
-							.filter(prop => ix != null && this._state[prop] === ix)
-							.mergeMap(prop => ({[prop]: null})),
-						[propAbilSelectedRollIx]: ~ix ? ix : null,
-					};
-					this._proxyAssignSimple("state", nxtState);
-				});
-			veE({tag: "option", value: -1, txt: "\u2014"}).vee.appendTo(selRolled);
-
-			let optionsRolled = [];
+			const optionsRolled = [];
 			const hkRolls = () => {
-				optionsRolled.forEach(opt => opt.remove());
+				optionsRolled.splice(0).forEach(opt => opt.remove());
 
 				this._state.rolled_rolls.forEach((it, i) => {
 					const cntPrevRolls = this._state.rolled_rolls.slice(0, i).filter(r => r.total === it.total).length;
@@ -807,22 +805,11 @@ export class StatGenUi extends BaseComponent {
 			// endregion
 
 			// region Array
-			const {propAbilSelectedScoreIx} = this.constructor._array_getProps(ab);
+			const propAbilSelectedScoreIx = this.constructor._getBaseProp(ab, "array");
 
 			const selArray = veT`<select class="ve-form-control ve-input-xs form-control--minimal ve-statgen-shared__ipt ve-statgen-shared__ipt--sel"></select>`
-				.vee.onn("change", () => {
-					const ix = Number(selArray.vee.val());
-
-					const nxtState = {
-						...Parser.ABIL_ABVS
-							.map(ab => this.constructor._array_getProps(ab).propAbilSelectedScoreIx)
-							.filter(prop => ix != null && this._state[prop] === ix)
-							.mergeMap(prop => ({[prop]: null})),
-						[propAbilSelectedScoreIx]: ~ix ? ix : null,
-					};
-					this._proxyAssignSimple("state", nxtState);
-				});
-			veE({tag: "option", value: -1, txt: "\u2014"}).vee.appendTo(selArray);
+				.vee.onn("change", () => this._assignScore(ab, Number(selArray.vee.val()), "array"));
+			if (!this._isScoresOnly) veE({tag: "option", value: -1, txt: "\u2014"}).vee.appendTo(selArray);
 
 			StatGenUi._STANDARD_ARRAY.forEach((it, i) => veE({tag: "option", value: i, txt: it}).vee.appendTo(selArray));
 
@@ -837,7 +824,7 @@ export class StatGenUi extends BaseComponent {
 			// endregion
 
 			// region Point buy
-			const propPb = `pb_${ab}`;
+			const propPb = this.constructor._getBaseProp(ab, "pointbuy");
 			const iptPb = ComponentUiUtil.getIptInt(
 				this,
 				propPb,
@@ -860,12 +847,13 @@ export class StatGenUi extends BaseComponent {
 			// endregion
 
 			// region Manual
-			const {propAbilValue} = this.constructor._manual_getProps(ab);
+			const propAbilValue = this.constructor._getBaseProp(ab, "manual");
 			const iptManual = ComponentUiUtil.getIptInt(
 				this,
 				propAbilValue,
 				0,
 				{
+					...(this._isScoresOnly ? {min: 1, max: 30} : {}),
 					fallbackOnNaN: 0,
 					html: `<input class="ve-form-control form-control--minimal ve-statgen-shared__ipt ve-text-right" type="number">`,
 				},
@@ -874,34 +862,18 @@ export class StatGenUi extends BaseComponent {
 			elesManual.push(iptManual);
 			// endregion
 
-			return veT`<label class="ve-my-1 ve-statgen-pb__cell">
+			return veT`<div class="ve-my-1 ve-statgen-pb__cell" data-ability="${ab}">
 				${selRolled}
 				${selArray}
 				${iptPb}
 				${iptManual}
-			</label>`;
+			</div>`;
 		});
 
 		const wrpsUser = this._render_getWrpsUser();
 
 		const metasTotalAndMod = this._render_getMetasTotalAndMod();
-
-		const {
-			wrpOuter: wrpRaceOuter,
-			stgSel: stgRaceSel,
-			dispPreview: dispPreviewRace,
-			hrPreview: hrPreviewRaceTashas,
-			dispTashas,
-		} = this._renderLevelOneRace.render();
-
-		const {
-			wrpOuter: wrpBackgroundOuter,
-			stgSel: stgBackgroundSel,
-			dispPreview: dispPreviewBackground,
-			hrPreview: hrPreviewBackground,
-		} = this._renderLevelOneBackground.render();
-
-		const wrpAsi = this._render_getWrpAsi();
+		const {columns, selectors, footer} = this._render_getLevelOneExtras();
 
 		stgNone = veT`<div class="ve-flex-col ve-w-100 ve-h-100">
 			<div class="ve-flex-v-center"><i>Please select a mode.</i></div>
@@ -912,16 +884,16 @@ export class StatGenUi extends BaseComponent {
 			${stgArrayHeader}
 			${stgManualHeader}
 
-			<div class="ve-flex ve-mobile-lg__flex-col ve-w-100 ve-px-3">
+			<div class="${this._isScoresOnly ? "ve-flex-col" : "ve-flex ve-mobile-lg__flex-col ve-px-3"} ve-w-100">
 				<div class="ve-flex-col">
 					${stgPbHeader}
 
-					<div class="ve-flex">
+					<div class="ve-flex ve-statgen-shared__scores">
 						<div class="ve-flex-col ve-mr-3">
 							<div class="ve-my-1 ve-statgen-pb__header"></div>
 							<div class="ve-my-1 ve-statgen-pb__header ve-flex-h-right">${btnResetRolledOrArrayOrManual}</div>
 
-							${Parser.ABIL_ABVS.map(it => `<div class="ve-my-1 ve-bold ve-statgen-pb__cell ve-flex-v-center ve-flex-h-right" title="${Parser.attAbvToFull(it)}">${it.toUpperCase()}</div>`)}
+							${Parser.ABIL_ABVS.map(it => `<div class="ve-my-1 ve-bold ve-statgen-pb__cell ve-flex-v-center ve-flex-h-right" title="${Parser.attAbvToFull(it)}">${this._getAbilityLabel(it)}</div>`)}
 						</div>
 
 						<div class="ve-flex-col ve-mr-3">
@@ -930,8 +902,7 @@ export class StatGenUi extends BaseComponent {
 							${wrpsBase}
 						</div>
 
-						${wrpRaceOuter}
-						${wrpBackgroundOuter}
+						${columns}
 
 						<div class="ve-flex-col ve-mr-3">
 							<div class="ve-my-1 ve-statgen-pb__header"></div>
@@ -952,8 +923,7 @@ export class StatGenUi extends BaseComponent {
 						</div>
 					</div>
 
-					${stgRaceSel}
-					${stgBackgroundSel}
+					${selectors}
 				</div>
 
 				${vrPbCustom}
@@ -962,16 +932,7 @@ export class StatGenUi extends BaseComponent {
 				${stgPbCustom}
 			</div>
 
-			<hr class="ve-hr-3">
-
-			${dispPreviewRace}
-			${hrPreviewRaceTashas}
-			${dispTashas}
-
-			${dispPreviewBackground}
-			${hrPreviewBackground}
-
-			${wrpAsi}
+			${footer}
 		</div>`;
 
 		hkElesMode();
@@ -979,6 +940,34 @@ export class StatGenUi extends BaseComponent {
 		wrpTab
 			.vee.appends(stgMain)
 			.vee.appends(stgNone);
+	}
+
+	_getAbilityLabel (ab) { return ab.toUpperCase(); }
+
+	_render_getLevelOneExtras () {
+		if (this._isScoresOnly) return {};
+		const {
+			wrpOuter: wrpRaceOuter,
+			stgSel: stgRaceSel,
+			dispPreview: dispPreviewRace,
+			hrPreview: hrPreviewRaceTashas,
+			dispTashas,
+		} = this._renderLevelOneRace.render();
+
+		const {
+			wrpOuter: wrpBackgroundOuter,
+			stgSel: stgBackgroundSel,
+			dispPreview: dispPreviewBackground,
+			hrPreview: hrPreviewBackground,
+		} = this._renderLevelOneBackground.render();
+
+		const wrpAsi = this._render_getWrpAsi();
+
+		return {
+			columns: [wrpRaceOuter, wrpBackgroundOuter],
+			selectors: [stgRaceSel, stgBackgroundSel],
+			footer: [veT`<hr class="ve-hr-3">`, dispPreviewRace, hrPreviewRaceTashas, dispTashas, dispPreviewBackground, hrPreviewBackground, wrpAsi],
+		};
 	}
 
 	_renderLevelOneRace = new StatGenUiRenderLevelOneRace({parent: this});
@@ -1042,7 +1031,7 @@ export class StatGenUi extends BaseComponent {
 
 	_render_getWrpsUser () {
 		return Parser.ABIL_ABVS.map(ab => {
-			const {propUserBonus} = this.constructor._common_getProps(ab);
+			const propUserBonus = this.constructor._getUserBonusProp(ab);
 			const ipt = ComponentUiUtil.getIptInt(
 				this,
 				propUserBonus,
@@ -1052,6 +1041,7 @@ export class StatGenUi extends BaseComponent {
 					html: `<input class="ve-form-control form-control--minimal ve-statgen-shared__ipt ve-text-right" type="number">`,
 				},
 			);
+			ipt.vee.attr("aria-label", `Extra ${Parser.attAbvToFull(ab)} bonus`);
 			return veT`<label class="ve-my-1 ve-statgen-pb__cell">${ipt}</label>`;
 		});
 	}
@@ -1064,40 +1054,31 @@ export class StatGenUi extends BaseComponent {
 			const wrpIptTotal = veT`<label class="ve-my-1 ve-statgen-pb__cell">${iptTotal}</label>`;
 			const wrpIptMod = veT`<label class="ve-my-1 ve-statgen-pb__cell">${iptMod}</label>`;
 
-			const exportedStateProp = `common_export_${ab}`;
-
-			const getTotalScore = () => {
-				if (this._isLevelUp) return this._levelUp_getTotalScore(ab);
-				switch (this.ixActiveTab) {
-					case this._IX_TAB_ROLLED: return this._rolled_getTotalScore(ab);
-					case this._IX_TAB_ARRAY: return this._array_getTotalScore(ab);
-					case this._IX_TAB_PB: return this._pb_getTotalScore(ab);
-					case this._IX_TAB_MANUAL: return this._manual_getTotalScore(ab);
-					default: return 0;
-				}
-			};
-
-			const hk = () => {
-				const totalScore = getTotalScore();
-
-				const isOverLimit = totalScore > 20;
-				iptTotal
-					.vee.val(totalScore)
-					.vee.toggleClass("form-control--error", isOverLimit)
-					.vee.tooltip(isOverLimit ? `In general, you can't increase an ability score above 20.` : "");
-				iptMod.vee.val(Parser.getAbilityModifier(totalScore));
-
-				this._state[exportedStateProp] = totalScore;
-			};
-			this._addHookAll("state", hk);
-			this._addHookActiveTab(hk);
-			hk();
-
-			return {
-				wrpIptTotal,
-				wrpIptMod,
-			};
+			iptTotal.vee.attr("aria-label", `Total ${Parser.attAbvToFull(ab)}`);
+			iptMod.vee.attr("aria-label", `${Parser.attAbvToFull(ab)} modifier`);
+			this._render_bindTotalAndMod({ab, iptTotal, iptMod});
+			return {wrpIptTotal, wrpIptMod};
 		});
+	}
+
+	_render_bindTotalAndMod ({ab, iptTotal, iptMod}) {
+		const exportedStateProp = `common_export_${ab}`;
+
+		const hk = () => {
+			const totalScore = this._isLevelUp ? this._levelUp_getTotalScore(ab) : this._getTotalScore(ab, this._MODES[this.ixActiveTab]);
+
+			const isOverLimit = totalScore > 20;
+			iptTotal
+				.vee.val(totalScore)
+				.vee.toggleClass("form-control--error", isOverLimit)
+				.vee.tooltip(isOverLimit ? `In general, you can't increase an ability score above 20.` : "");
+			iptMod.vee.val(Parser.getAbilityModifier(totalScore));
+
+			this._state[exportedStateProp] = totalScore;
+		};
+		this._addHookAll("state", hk);
+		this._addHookActiveTab(hk);
+		hk();
 	}
 
 	_render_getWrpAsi () {
@@ -1106,28 +1087,17 @@ export class StatGenUi extends BaseComponent {
 		return wrpAsi;
 	}
 
-	static _common_getProps (ab) {
-		return {
-			propUserBonus: `${StatGenUi._PROP_PREFIX_COMMON}${ab}_user`,
-		};
-	}
+	static _getUserBonusProp (ab) { return `${StatGenUi._PROP_PREFIX_COMMON}${ab}_user`; }
 
-	static _rolled_getProps (ab) {
-		return {
-			propAbilSelectedRollIx: `${StatGenUi._PROP_PREFIX_ROLLED}${ab}_abilSelectedRollIx`,
-		};
-	}
-
-	static _array_getProps (ab) {
-		return {
-			propAbilSelectedScoreIx: `${StatGenUi._PROP_PREFIX_ARRAY}${ab}_abilSelectedScoreIx`,
-		};
-	}
-
-	static _manual_getProps (ab) {
-		return {
-			propAbilValue: `${StatGenUi._PROP_PREFIX_MANUAL}${ab}_abilValue`,
-		};
+	/** The pool methods store an index so equal rolls can be assigned independently. */
+	static _getBaseProp (ab, mode) {
+		switch (mode) {
+			case "rolled": return `${StatGenUi._PROP_PREFIX_ROLLED}${ab}_abilSelectedRollIx`;
+			case "array": return `${StatGenUi._PROP_PREFIX_ARRAY}${ab}_abilSelectedScoreIx`;
+			case "pointbuy": return `pb_${ab}`;
+			case "manual": return `${StatGenUi._PROP_PREFIX_MANUAL}${ab}_abilValue`;
+			default: throw new Error(`Unknown ability score mode "${mode}"`);
+		}
 	}
 
 	_pb_getRaceAbilityList () {
@@ -1195,36 +1165,26 @@ export class StatGenUi extends BaseComponent {
 		return this._state.pb_budget - spent;
 	}
 
-	_rolled_getTotalScore (ab) {
-		const {propAbilSelectedRollIx} = this.constructor._rolled_getProps(ab);
-		const {propUserBonus} = this.constructor._common_getProps(ab);
-		return (this._state.rolled_rolls[this._state[propAbilSelectedRollIx]] || {total: 0}).total + this._state[propUserBonus] + this._getTotalScore_getBonuses(ab);
+	_getBaseScore (ab, mode) {
+		const value = this._state[this.constructor._getBaseProp(ab, mode)];
+		if (mode === "rolled") return this._state.rolled_rolls[value]?.total;
+		if (mode === "array") return StatGenUi._STANDARD_ARRAY[value];
+		return value;
 	}
 
-	_array_getTotalScore (ab) {
-		const {propAbilSelectedScoreIx} = this.constructor._array_getProps(ab);
-		const {propUserBonus} = this.constructor._common_getProps(ab);
-		return (StatGenUi._STANDARD_ARRAY[this._state[propAbilSelectedScoreIx]] || 0) + this._state[propUserBonus] + this._getTotalScore_getBonuses(ab);
-	}
-
-	_pb_getTotalScore (ab) {
-		const prop = `pb_${ab}`;
-		const {propUserBonus} = this.constructor._common_getProps(ab);
-		return this._state[prop] + this._state[propUserBonus] + this._getTotalScore_getBonuses(ab);
-	}
-
-	_manual_getTotalScore (ab) {
-		const {propAbilValue} = this.constructor._manual_getProps(ab);
-		const {propUserBonus} = this.constructor._common_getProps(ab);
-		return (this._state[propAbilValue] || 0) + this._state[propUserBonus] + this._getTotalScore_getBonuses(ab);
+	_getTotalScore (ab, mode) {
+		if (mode === MODE_NONE) return 0;
+		const propUserBonus = this.constructor._getUserBonusProp(ab);
+		return (this._getBaseScore(ab, mode) ?? 0) + this._state[propUserBonus] + this._getTotalScore_getBonuses(ab);
 	}
 
 	_levelUp_getTotalScore (ab) {
-		const {propUserBonus} = this.constructor._common_getProps(ab);
+		const propUserBonus = this.constructor._getUserBonusProp(ab);
 		return (this._existingScores[ab] || 0) + this._state[propUserBonus] + this._getTotalScore_getBonuses(ab);
 	}
 
 	_getTotalScore_getBonuses (ab) {
+		if (this._isScoresOnly) return 0;
 		let total = 0;
 
 		if (!this._isLevelUp) {
@@ -1397,7 +1357,7 @@ export class StatGenUi extends BaseComponent {
 
 	_getDefaultStateCommonResettable () {
 		return {
-			...Parser.ABIL_ABVS.mergeMap(ab => ({[this.constructor._common_getProps(ab).propUserBonus]: 0})),
+			...Parser.ABIL_ABVS.mergeMap(ab => ({[this.constructor._getUserBonusProp(ab)]: 0})),
 
 			common_raceChoiceMetasFrom: [],
 			common_raceChoiceMetasWeighted: [],
@@ -1411,13 +1371,13 @@ export class StatGenUi extends BaseComponent {
 
 	_getDefaultStateRolledResettable () {
 		return {
-			...Parser.ABIL_ABVS.mergeMap(ab => ({[this.constructor._rolled_getProps(ab).propAbilSelectedRollIx]: null})),
+			...Parser.ABIL_ABVS.mergeMap(ab => ({[this.constructor._getBaseProp(ab, "rolled")]: null})),
 		};
 	}
 
 	_getDefaultStateArrayResettable () {
 		return {
-			...Parser.ABIL_ABVS.mergeMap(ab => ({[this.constructor._array_getProps(ab).propAbilSelectedScoreIx]: null})),
+			...Parser.ABIL_ABVS.mergeMap(ab => ({[this.constructor._getBaseProp(ab, "array")]: null})),
 		};
 	}
 
@@ -1434,6 +1394,7 @@ export class StatGenUi extends BaseComponent {
 
 	_getDefaultStatePointBuyCosts () {
 		return {
+			pb_budget: 27,
 			pb_rules: [
 				{score: 8, cost: 0},
 				{score: 9, cost: 1},
@@ -1459,7 +1420,7 @@ export class StatGenUi extends BaseComponent {
 
 	_getDefaultStateManualResettable () {
 		return {
-			...Parser.ABIL_ABVS.mergeMap(ab => ({[this.constructor._manual_getProps(ab).propAbilValue]: null})),
+			...Parser.ABIL_ABVS.mergeMap(ab => ({[this.constructor._getBaseProp(ab, "manual")]: null})),
 		};
 	}
 
@@ -1509,7 +1470,6 @@ export class StatGenUi extends BaseComponent {
 			...this._getDefaultStatePointBuyCosts(),
 
 			pb_points: 27,
-			pb_budget: 27,
 
 			pb_isCustom: false,
 			// endregion

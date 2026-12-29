@@ -18,15 +18,7 @@ export class CharSheetCalc {
 
 	/* -------------------------------------------- */
 
-	static getAbilityMod (score) { return Math.floor((score - 10) / 2); }
-
-	static getPointBuyCost (score) { return CharSheetConsts.POINT_BUY_COSTS[score]; }
-
-	static getPointBuySpent (abilityBase) {
-		return Parser.ABIL_ABVS
-			.map(ab => this.getPointBuyCost(abilityBase?.[ab] ?? 8) ?? 0)
-			.sum();
-	}
+	static getAbilityMod (score) { return Parser.getAbilityModNumber(score); }
 
 	static getLevelFromXp (xp) {
 		const ix = Parser.LEVEL_XP_REQUIRED.findLastIndex(it => (xp || 0) >= it);

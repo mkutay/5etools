@@ -89,7 +89,7 @@ export class CharSheetUiBuild {
 			return wrp.querySelector(".ve-charsheet__ipt-level") || this._btnPickClass;
 		}
 		if (focus === "pending") return wrp.querySelector(".ve-charsheet__slot--pending :is(select:has(option[value='']:checked), button:not(.ve-charsheet__remove))");
-		return wrp.querySelector(`[data-ability="${focus}"] :is(input, select, button:enabled)`);
+		return wrp.querySelector(`[data-ability="${focus}"] :is(input, select):not(.ve-hidden)`);
 	}
 
 	_getSection ({title, body, group}) {
@@ -356,156 +356,12 @@ export class CharSheetUiBuild {
 	// region Ability scores
 
 	_render_abilities () {
-		const selMethod = veE({tag: "select", title: "Ability score method", clazz: "ve-form-control ve-input-xs ve-charsheet__sel-inline"});
-		selMethod.innerHTML = CharSheetConsts.ABILITY_METHODS
-			.map(it => `<option value="${it}">${CharSheetConsts.ABILITY_METHOD_TO_FULL[it].qq()}</option>`)
-			.join("");
-		selMethod.addEventListener("change", async () => {
-			const isChanged = await this._parent.pSetAbilityMethod(selMethod.value);
-			if (!isChanged) selMethod.value = this._state.abilityMethod;
-		});
-		const hkMethod = () => selMethod.value = this._state.abilityMethod;
-		this._parent._addHookBase("abilityMethod", hkMethod);
-		hkMethod();
-
-		const dispInfo = veT`<div class="ve-charsheet__controls ve-small ve-mt-2"></div>`;
-		const hkInfo = () => this._render_abilities_info(dispInfo);
-		["abilityMethod", "abilityBase", "abilityRolls"].forEach(prop => this._parent._addHookBase(prop, hkInfo));
-		hkInfo();
-
+		const wrp = veT`<div class="ve-charsheet__statgen ve-mt-2" role="group" aria-label="Ability scores"></div>`;
+		this._parent.getStatGen().render(wrp);
 		return veT`<div>
-			<div class="ve-charsheet__build-head">
-				<h3>Ability Scores</h3>
-				${selMethod}
-			</div>
-			<table class="ve-charsheet__ability-table" aria-label="Ability scores">
-				<thead><tr>
-					<th>Ability</th>
-					<th>Base</th>
-					<th title="Bonuses from race, class, feats, and items">Bonus</th>
-					<th title="Manual adjustments">Extra</th>
-					<th>Total</th>
-					<th title="Modifier">Mod.</th>
-				</tr></thead>
-				<tbody>${Parser.ABIL_ABVS.map(ab => this._render_abilities_row(ab))}</tbody>
-			</table>
-			${dispInfo}
+			<div class="ve-charsheet__build-head"><h3>Ability Scores</h3></div>
+			${wrp}
 		</div>`;
-	}
-
-	_render_abilities_info (dispInfo) {
-		dispInfo.vee.empty();
-		switch (this._state.abilityMethod) {
-			case CharSheetConsts.ABILITY_METHOD_ARRAY: {
-				dispInfo.vee.txt("Choose a score to swap it with another ability.");
-				break;
-			}
-			case CharSheetConsts.ABILITY_METHOD_POINT_BUY: {
-				const spent = CharSheetCalc.getPointBuySpent(this._state.abilityBase);
-				const isOver = spent > CharSheetConsts.POINT_BUY_BUDGET;
-				dispInfo.vee.html(`<span class="${isOver ? "ve-charsheet__text-warning" : ""}"><b>${spent} / ${CharSheetConsts.POINT_BUY_BUDGET}</b> points spent${isOver ? " (over budget)" : ""}</span>`);
-				break;
-			}
-			case CharSheetConsts.ABILITY_METHOD_ROLLED: {
-				const btnReroll = veT`<button class="ve-btn ve-btn-xs ve-btn-default ve-ml-2"><span aria-hidden="true" class="glyphicon glyphicon-random"></span> Reroll</button>`
-					.vee.onn("click", () => this._parent.pRerollAbilities());
-				dispInfo.vee.appends(veT`<span>Rolled: <b>${(this._state.abilityRolls || []).join(", ") || "\u2014"}</b></span>`);
-				dispInfo.vee.appends(btnReroll);
-				break;
-			}
-			default: dispInfo.vee.txt("Enter base scores. Bonuses apply automatically.");
-		}
-	}
-
-	_render_abilities_row (ab) {
-		const name = Parser.attAbvToFull(ab);
-		const cellBase = veT`<td data-ability="${ab}"></td>`;
-		const cellBonus = veT`<td class="ve-help-subtle"></td>`;
-		const iptMisc = veT`<input class="ve-form-control ve-input-xs ve-text-center" aria-label="Extra ${name} bonus" title="Any additional ${name} bonus">`
-			.vee.onn("change", () => {
-				const n = Math.round(Number(iptMisc.vee.val()));
-				if (!Number.isFinite(n)) return iptMisc.vee.val(this._derived.abilities[ab].misc || "");
-				iptMisc.vee.val(n || "");
-				this._parent.setAbilityBonusMisc(ab, n);
-			});
-		const cellTotal = veT`<td class="ve-bold ve-help-subtle"></td>`;
-		const cellMod = veT`<td></td>`;
-
-		// Keep inputs mounted between edits so tabbing through the scores retains focus.
-		let syncBase;
-		const hkMethod = () => {
-			syncBase = this._render_abilities_baseInput({ab, name, cellBase});
-			syncBase();
-		};
-		this._parent._addHookBase("abilityMethod", hkMethod);
-		this._parent._addHookBase("abilityRolls", hkMethod);
-		hkMethod();
-		this._parent._addHookBase("abilityBase", () => syncBase());
-
-		const hk = () => {
-			const {base, misc, total, mod, breakdown} = this._derived.abilities[ab];
-			const bonus = total - base - misc;
-			const title = CharSheetUiUtil.getTitle(breakdown);
-			iptMisc.vee.val(misc || "");
-			cellBonus.vee.txt(bonus ? UiUtil.intToBonus(bonus) : "\u2014").vee.attr("title", title);
-			cellTotal.vee.txt(total).vee.attr("title", title);
-			cellMod.vee.txt(UiUtil.intToBonus(mod));
-		};
-		this._addHookDerived("abilities", hk);
-		hk();
-
-		return veT`<tr>
-			<th scope="row"><span class="ve-mobile-xs__hidden">${Renderer.get().render(`{@quickref ${name}||2}`)}</span><span class="ve-mobile-xs__visible" title="${name}">${Renderer.get().render(`{@quickref ${name}||2||${ab.toUpperCase()}}`)}</span></th>
-			${cellBase}
-			${cellBonus}
-			<td>${iptMisc}</td>
-			${cellTotal}
-			${cellMod}
-		</tr>`;
-	}
-
-	_render_abilities_baseInput ({ab, name, cellBase}) {
-		const method = this._state.abilityMethod;
-		const getBase = () => this._state.abilityBase?.[ab] ?? CharSheetConsts.ABILITY_SCORE_DEFAULT;
-		cellBase.vee.empty();
-
-		switch (method) {
-			case CharSheetConsts.ABILITY_METHOD_ARRAY:
-			case CharSheetConsts.ABILITY_METHOD_ROLLED: {
-				const pool = method === CharSheetConsts.ABILITY_METHOD_ARRAY ? CharSheetConsts.STANDARD_ARRAY : (this._state.abilityRolls || []);
-				const sel = veT`<select class="ve-form-control ve-input-xs ve-text-center" aria-label="Base ${name}" title="Choose a score to swap it with another ability"></select>`;
-				sel.innerHTML = pool.unique().map(n => `<option value="${n}">${n}</option>`).join("");
-				sel.addEventListener("change", () => this._parent.setAbilityBaseFromPool(ab, Number(sel.value)));
-				cellBase.vee.appends(sel);
-				return () => sel.value = `${getBase()}`;
-			}
-
-			case CharSheetConsts.ABILITY_METHOD_POINT_BUY: {
-				const btnDown = veT`<button class="ve-btn ve-btn-xs ve-btn-default" aria-label="Decrease ${name}">\u2212</button>`
-					.vee.onn("click", () => this._parent.setAbilityBase(ab, getBase() - 1));
-				const btnUp = veT`<button class="ve-btn ve-btn-xs ve-btn-default" aria-label="Increase ${name}">+</button>`
-					.vee.onn("click", () => this._parent.setAbilityBase(ab, getBase() + 1));
-				const disp = veT`<span class="ve-charsheet__point-buy-val"></span>`;
-				cellBase.vee.appends(veT`<div class="ve-flex-vh-center">${btnDown}${disp}${btnUp}</div>`);
-				return () => {
-					const cur = getBase();
-					btnDown.disabled = cur <= 8;
-					btnUp.disabled = cur >= 15;
-					disp.vee.txt(cur).vee.attr("title", `Costs ${CharSheetCalc.getPointBuyCost(cur) ?? "?"} points`);
-				};
-			}
-
-			default: {
-				const ipt = veT`<input class="ve-form-control ve-input-xs ve-text-center" aria-label="Base ${name}" type="number" min="1" max="30">`;
-				ipt.vee.onn("change", () => {
-					const n = Math.round(Number(ipt.vee.val()));
-					if (isNaN(n)) return ipt.vee.val(getBase());
-					this._parent.setAbilityBase(ab, Math.max(1, Math.min(30, n)));
-				});
-				cellBase.vee.appends(ipt);
-				return () => ipt.vee.val(getBase());
-			}
-		}
 	}
 
 	// endregion

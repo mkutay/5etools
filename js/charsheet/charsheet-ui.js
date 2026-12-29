@@ -4,6 +4,7 @@ import {CharSheetUiUtil} from "./charsheet-ui-util.js";
 import {CharSheetEquipmentUtil} from "./charsheet-equipment.js";
 import {CharSheetHomebrew} from "./charsheet-homebrew.js";
 import {CharSheetResources} from "./charsheet-resources.js";
+import {CharSheetStatGen} from "./charsheet-statgen.js";
 import {CharSheetUiBuild} from "./charsheet-ui-build.js";
 import {CharSheetUiStats} from "./charsheet-ui-stats.js";
 import {CharSheetUiSpells} from "./charsheet-ui-spells.js";
@@ -24,6 +25,9 @@ export class CharSheetUi extends BaseComponent {
 		"playerName",
 		"alignment",
 		"isInspired",
+		"abilityMethod",
+		"abilityRolls",
+		"abilityGenerator",
 		"deathSaveSuccesses",
 		"deathSaveFailures",
 		"spellSlotsSpent",
@@ -71,6 +75,7 @@ export class CharSheetUi extends BaseComponent {
 
 		this._tabMetas = null;
 
+		this._statGen = null;
 		this._pageBuild = new CharSheetUiBuild({parent: this});
 		this._pageStats = new CharSheetUiStats({parent: this});
 		this._pageSpells = new CharSheetUiSpells({parent: this});
@@ -96,6 +101,7 @@ export class CharSheetUi extends BaseComponent {
 			abilityMethod: CharSheetConsts.ABILITY_METHOD_MANUAL,
 			abilityBase: Object.fromEntries(Parser.ABIL_ABVS.map(ab => [ab, CharSheetConsts.ABILITY_SCORE_DEFAULT])),
 			abilityRolls: [],
+			abilityGenerator: {},
 			abilityBonusMisc: {},
 
 			choices: {},
@@ -194,6 +200,15 @@ export class CharSheetUi extends BaseComponent {
 
 		if (![state.race, state.background].every(it => it == null || isRef(it))) return null;
 		if (!state.sources.every(isString) || !state.abilityRolls.every(Number.isInteger)) return null;
+		if (state.abilityRolls.length && state.abilityRolls.length !== Parser.ABIL_ABVS.length) return null;
+		const {formula, rules, rollOrder, manual, pointbuy, array} = state.abilityGenerator;
+		if (formula != null && !isString(formula)) return null;
+		if (rules != null && !CharSheetStatGen.isValidPointBuyRules(rules)) return null;
+		if (rollOrder != null) {
+			if (!Array.isArray(rollOrder) || rollOrder.length !== Parser.ABIL_ABVS.length) return null;
+			if (new Set(rollOrder).size !== rollOrder.length || !rollOrder.every(i => Number.isInteger(i) && i >= 0 && i < state.abilityRolls.length)) return null;
+		}
+		if (![manual, pointbuy, array].every(it => it == null || isNumberMap(it))) return null;
 		if (![state.hpCurrent, state.hpMaxOverride].every(it => it == null || Number.isFinite(it))) return null;
 		if (![state.abilityBase, state.abilityBonusMisc, state.currency, state.hitDiceSpent, state.resourcesSpent, state.spellSlotsSpent, state.skillOverrides, state.saveOverrides].every(isNumberMap)) return null;
 		if (!Object.values(state.choices).every(picks => Array.isArray(picks) && picks.every(it => it == null || isString(it)))) return null;
@@ -233,6 +248,7 @@ export class CharSheetUi extends BaseComponent {
 			this._isSuppressDerived = false;
 		}
 		this._doUpdateDerived();
+		this._statGen?.loadCharacter();
 	}
 
 	getDefaultSaveableState () { return {state: this._getDefaultState()}; }
@@ -525,78 +541,10 @@ export class CharSheetUi extends BaseComponent {
 
 	// region Ability scores
 
-	setAbilityBase (ab, score) {
-		this._state.abilityBase = {...this._state.abilityBase, [ab]: score};
-	}
+	getStatGen () { return this._statGen ||= new CharSheetStatGen({parent: this}); }
 
-	setAbilityBonusMisc (ab, bonus) {
-		this._state.abilityBonusMisc = {...this._state.abilityBonusMisc, [ab]: bonus};
-	}
-
-	/** Assign a value from the standard array/rolled pool to an ability, swapping with whichever ability had it. */
-	setAbilityBaseFromPool (ab, score) {
-		const abilityBase = {...this._state.abilityBase};
-		const abOther = Parser.ABIL_ABVS.find(it => it !== ab && abilityBase[it] === score);
-		if (abOther) abilityBase[abOther] = abilityBase[ab];
-		abilityBase[ab] = score;
-		this._state.abilityBase = abilityBase;
-	}
-
-	async pSetAbilityMethod (method) {
-		if (method === this._state.abilityMethod) return;
-
-		const isDefault = Parser.ABIL_ABVS.every(ab => this._state.abilityBase[ab] === CharSheetConsts.ABILITY_SCORE_DEFAULT);
-		if (!isDefault && !await InputUiUtil.pGetUserBoolean({
-			title: "Change Method",
-			htmlDescription: "Changing the method resets the base ability scores. Continue?",
-			textYes: "Continue",
-			textNo: "Cancel",
-		})) return false;
-
-		const getFromArray = arr => Object.fromEntries(Parser.ABIL_ABVS.map((ab, i) => [ab, arr[i] ?? CharSheetConsts.ABILITY_SCORE_DEFAULT]));
-
-		switch (method) {
-			case CharSheetConsts.ABILITY_METHOD_ARRAY: {
-				this._proxyAssignSimple("state", {abilityMethod: method, abilityBase: getFromArray(CharSheetConsts.STANDARD_ARRAY)});
-				break;
-			}
-			case CharSheetConsts.ABILITY_METHOD_POINT_BUY: {
-				this._proxyAssignSimple("state", {abilityMethod: method, abilityBase: getFromArray([8, 8, 8, 8, 8, 8])});
-				break;
-			}
-			case CharSheetConsts.ABILITY_METHOD_ROLLED: {
-				const abilityRolls = this._getAbilityRolls();
-				this._proxyAssignSimple("state", {abilityMethod: method, abilityRolls, abilityBase: getFromArray(abilityRolls)});
-				break;
-			}
-			default: {
-				this._proxyAssignSimple("state", {abilityMethod: method, abilityBase: getFromArray([])});
-			}
-		}
-		return true;
-	}
-
-	/** Roll 4d6, dropping the lowest die, six times (PHB p. 13). Sorted high to low. */
-	_getAbilityRolls () {
-		return [...new Array(6)]
-			.map(() => Renderer.dice.parseRandomise2("4d6dl1"))
-			.sort(SortUtil.ascSort)
-			.reverse();
-	}
-
-	async pRerollAbilities () {
-		if (!await InputUiUtil.pGetUserBoolean({
-			title: "Reroll Ability Scores",
-			htmlDescription: "Roll a new set of ability scores?",
-			textYes: "Roll",
-			textNo: "Cancel",
-		})) return;
-
-		const abilityRolls = this._getAbilityRolls();
-		this._proxyAssignSimple("state", {
-			abilityRolls,
-			abilityBase: Object.fromEntries(Parser.ABIL_ABVS.map((ab, i) => [ab, abilityRolls[i]])),
-		});
+	setAbilityScores ({abilityMethod, abilityBase, abilityBonusMisc, abilityRolls, abilityGenerator}) {
+		this._proxyAssignSimple("state", {abilityMethod, abilityBase, abilityBonusMisc, abilityRolls, abilityGenerator});
 	}
 
 	// endregion

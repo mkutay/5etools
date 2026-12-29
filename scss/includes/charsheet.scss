@@ -315,60 +315,66 @@
 			padding: 2px 0;
 		}
 
-		&ability-table {
-			width: 100%;
-			text-align: center;
+		&statgen {
 			font-variant-numeric: tabular-nums;
 
-			tr {
-				border-bottom: 1px solid vars.$rgb-stripe-grey;
-			}
+			.ve-ui-tab__btn-tab-head {
+				flex: auto;
+				min-width: 0;
+				min-height: 28px;
 
-			td,
-			th {
-				padding: 5px 2px;
-			}
-
-			th:first-child {
-				text-align: left;
-			}
-
-			thead th {
-				padding-block: 8px;
-				font-size: 12px;
-
-				&:not(:first-child) {
-					text-align: center;
+				&.ve-active {
+					font-weight: bold;
 				}
 			}
 
-			.ve-form-control {
-				width: 52px;
-				margin: auto;
+			.ve-ui-tab__wrp-tab-body {
+				padding-block: 10px;
 			}
 
-			td:nth-child(2) .ve-form-control {
-				width: 72px;
+			.ve-statgen-shared__scores {
+				justify-content: space-between;
+
+				> .ve-flex-col {
+					margin-right: 0 !important;
+					align-items: center;
+				}
+
+				.ve-statgen-pb__header:first-child {
+					display: none;
+				}
+
+				.ve-statgen-shared__ipt {
+					width: clamp(42px, 12vw, 60px);
+
+					&--sel {
+						width: 64px;
+					}
+				}
+			}
+
+			.ve-statgen-pb__rules summary {
+				display: list-item;
+				cursor: pointer;
+			}
+
+			.ve-statgen-rolled__wrp-results {
+				flex-wrap: wrap;
 			}
 
 			@media screen and (width <= #{vars.$width-screen-xs}) {
-				font-size: 13px;
+				.ve-ui-tab__btn-tab-head {
+					font-size: 12px;
+				}
 
-				.ve-form-control {
-					width: 36px;
+				.ve-statgen-rolled__wrp-results > div {
+					padding-inline: 4px !important;
+				}
+
+				.ve-statgen-shared__ipt {
 					padding-inline: 1px;
 				}
-
-				td:nth-child(2) .ve-form-control {
-					width: 58px;
-				}
 			}
-		}
-
-		&point-buy-val {
-			min-width: 24px;
-			text-align: center;
-			font-weight: bold;
 		}
 
 		&adjust {
@@ -544,7 +550,7 @@
 			text-decoration: none !important;
 		}
 
-		&ability-table th a:not(:hover, :focus-visible),
+		&statgen .ve-statgen-pb__cell a:not(:hover, :focus-visible),
 		&ability-label a:not(:hover, :focus-visible),
 		&statbox-label a:not(:hover, :focus-visible),
 		&box-label a:not(:hover, :focus-visible),

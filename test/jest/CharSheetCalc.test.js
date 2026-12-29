@@ -178,11 +178,6 @@ describe("CharSheetCalc helpers", () => {
 		expect(CharSheetCalc.getAbilityMod(20)).toBe(5);
 	});
 
-	it("Should calculate point buy costs", () => {
-		expect(CharSheetCalc.getPointBuySpent({str: 8, dex: 8, con: 8, int: 8, wis: 8, cha: 8})).toBe(0);
-		expect(CharSheetCalc.getPointBuySpent({str: 15, dex: 15, con: 15, int: 8, wis: 8, cha: 8})).toBe(27);
-	});
-
 	it("Should find the level for an amount of XP", () => {
 		expect(CharSheetCalc.getLevelFromXp(0)).toBe(1);
 		expect(CharSheetCalc.getLevelFromXp(299)).toBe(1);
