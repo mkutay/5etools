@@ -3084,6 +3084,7 @@ class InputUiUtil {
 	 * @param [opts.modalOpts] Options to pass through to the underlying modal class.
 	 * @param [opts.isSkippable] If the prompt is skippable.
 	 * @param [opts.isSearchable] If a search input should be created.
+	 * @param [opts.searchLabel] Accessible label and placeholder for the search input.
 	 * @param [opts.fnGetSearchText] Function which takes a value and returns search text.
 	 * @return {Promise} A promise which resolves to the indices of the items the user selected, or null otherwise.
 	 */
@@ -3135,6 +3136,7 @@ class InputUiUtil {
 		if (opts.htmlDescription) eleModalInner.vee.appends(opts.htmlDescription);
 
 		if (iptSearch) {
+			if (opts.searchLabel) iptSearch.vee.attr("aria-label", opts.searchLabel).vee.attr("placeholder", opts.searchLabel);
 			veT`<label class="ve-mb-1">
 				${iptSearch}
 			</label>`
@@ -3179,7 +3181,8 @@ class InputUiUtil {
 
 		if (doAutoResizeModal) doAutoResizeModal();
 
-		wrpList.vee.focus();
+		if (iptSearch && !JqueryUtil.isMobile()) iptSearch.focus();
+		else wrpList.vee.focus();
 
 		// region Output
 		const [isDataEntered] = await pGetResolved();

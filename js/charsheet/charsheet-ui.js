@@ -25,6 +25,7 @@ export class CharSheetUi extends BaseComponent {
 		"playerName",
 		"alignment",
 		"isInspired",
+		"pinnedActions",
 		"abilityMethod",
 		"abilityRolls",
 		"abilityGenerator",
@@ -77,8 +78,8 @@ export class CharSheetUi extends BaseComponent {
 
 		this._statGen = null;
 		this._pageBuild = new CharSheetUiBuild({parent: this});
-		this._pageStats = new CharSheetUiStats({parent: this});
 		this._pageSpells = new CharSheetUiSpells({parent: this});
+		this._pageStats = new CharSheetUiStats({parent: this, spells: this._pageSpells});
 		this._pageDetails = new CharSheetUiDetails({parent: this});
 	}
 
@@ -89,6 +90,7 @@ export class CharSheetUi extends BaseComponent {
 			alignment: "",
 			xp: 0,
 			isInspired: false,
+			pinnedActions: [],
 
 			sources: [...CharSheetConsts.SOURCES_DEFAULT],
 
@@ -199,6 +201,7 @@ export class CharSheetUi extends BaseComponent {
 		}
 
 		if (![state.race, state.background].every(it => it == null || isRef(it))) return null;
+		if (!state.pinnedActions.every(it => isString(it) && it) || new Set(state.pinnedActions).size !== state.pinnedActions.length) return null;
 		if (!state.sources.every(isString) || !state.abilityRolls.every(Number.isInteger)) return null;
 		if (state.abilityRolls.length && state.abilityRolls.length !== Parser.ABIL_ABVS.length) return null;
 		const {formula, rules, rollOrder, manual, pointbuy, array} = state.abilityGenerator;
@@ -342,6 +345,73 @@ export class CharSheetUi extends BaseComponent {
 			Object.entries(this._state.choices || {})
 				.filter(([k]) => !prefixes.some(pre => k.startsWith(pre))),
 		);
+	}
+
+	// endregion
+
+	/* -------------------------------------------- */
+
+	// region Pins
+
+	/** Resolve only against live sheet entries. Never render keys from a save as rules tags. */
+	getPinOptions () {
+		const out = new Map();
+		const {attacks, spells, features, resources} = this._derived;
+
+		// A weapon keeps its pin when unequipped. A damaging cantrip is also just one choice.
+		attacks.filter(it => !it.isSpell).forEach(attack => {
+			const key = attack.isItem ? `item:${attack.itemId}` : attack.isCustom ? `attack:${attack.customId}` : "unarmed";
+			out.set(key, {name: attack.name, detail: "Attack", attack});
+		});
+		spells.forEach(spell => {
+			const detail = [spell.level ? `Level ${spell.level} spell` : "Cantrip", spell.grantLabel || spell.className].filter(Boolean).join(" · ");
+			const attack = attacks.find(it => it.spellId === spell.id);
+			const resource = spell.resourceId ? resources.find(it => it.id === spell.resourceId) : null;
+			out.set(`spell:${spell.id}`, {name: spell.name, detail, spell, attack, resource});
+		});
+		features.forEach(feature => {
+			const key = feature.customId ? `custom:${feature.customId}` : feature.tag || `${feature.sourceLabel}|${feature.name}`;
+			const resource = resources.find(it => {
+				if (feature.customId) return it.customId === feature.customId;
+				if (feature.tag) return it.tag === feature.tag;
+				return it.sourceLabel === feature.sourceLabel && it.name === feature.name;
+			});
+			out.set(`feature:${key}`, {name: feature.name, detail: feature.sourceLabel || "Feature", feature, resource});
+		});
+		this._state.items.forEach(item => {
+			const key = `item:${item.id}`;
+			if (!out.has(key)) out.set(key, {name: item.name, detail: "Item", item});
+		});
+		return out;
+	}
+
+	getPinnedActions () {
+		if (!this._state.pinnedActions.length) return [];
+		const options = this.getPinOptions();
+		return this._state.pinnedActions.map(key => options.get(key)).filter(Boolean);
+	}
+
+	async pEditPins () {
+		const options = this.getPinOptions();
+		const values = [...options.keys()];
+		const current = new Set(this._state.pinnedActions);
+		const picked = await InputUiUtil.pGetUserMultipleChoice({
+			title: "Edit Pinned Actions",
+			htmlDescription: `<div class="ve-mb-2">Choose shortcuts for the Character tab. Uncheck an action to unpin it.</div>`,
+			values,
+			defaults: values.map((key, ix) => current.has(key) ? ix : null).filter(it => it != null),
+			fnDisplay: key => {
+				const {name, detail} = options.get(key);
+				return `<span class="ve-charsheet__pin-option">${name.qq()} <span class="ve-muted ve-small">${detail.qq()}</span></span>`;
+			},
+			fnGetSearchText: key => `${options.get(key).name} ${options.get(key).detail}`,
+			isSearchable: true,
+			searchLabel: "Search attacks, spells, features and items",
+			isResolveItems: true,
+			modalOpts: {isMaxWidth640p: true},
+			min: 0,
+		});
+		if (picked != null) this._state.pinnedActions = picked;
 	}
 
 	// endregion

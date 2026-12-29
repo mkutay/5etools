@@ -9,8 +9,9 @@ import {CharSheetResources} from "./charsheet-resources.js";
  * Layout after the 5e character sheet by Daryl Buckle (https://github.com/DarylBuckle/dnd-character-sheets, MIT).
  */
 export class CharSheetUiStats {
-	constructor ({parent}) {
+	constructor ({parent, spells}) {
 		this._parent = parent;
+		this._spells = spells;
 	}
 
 	get _state () { return this._parent._state; }
@@ -24,7 +25,7 @@ export class CharSheetUiStats {
 		veT`<div class="ve-charsheet__sheet">
 			${this._render_pendingBanner()}
 			${this._render_header()}
-			<div class="ve-charsheet__cols">
+			<div class="ve-charsheet__cols ve-charsheet__cols--character">
 				<div class="ve-charsheet__col">
 					<div class="ve-charsheet__abilities-and-skills">
 						${this._render_abilities()}
@@ -37,13 +38,14 @@ export class CharSheetUiStats {
 					${this._render_passives()}
 					${this._render_proficiencies()}
 				</div>
-				<div class="ve-charsheet__col">
+				<div class="ve-charsheet__col ve-charsheet__col--combat">
 					${this._render_combat()}
 					${this._render_resources()}
 					${this._render_attacks()}
 					${this._render_equipment()}
 				</div>
-				<div class="ve-charsheet__col">
+				<div class="ve-charsheet__col ve-charsheet__col--traits">
+					${this._render_pins()}
 					${this._render_personality()}
 					${this._render_features()}
 				</div>
@@ -78,6 +80,16 @@ export class CharSheetUiStats {
 	// region Header
 
 	_render_header () {
+		const name = veT`<strong class="ve-charsheet__identity-name"></strong>`;
+		const hkName = () => name.vee.txt(this._state.name.trim() || "Unnamed character");
+		this._parent._addHookBase("name", hkName);
+		hkName();
+
+		const summaryClass = veT`<span></span>`;
+		const summaryRace = veT`<span></span>`;
+		const summaryBackground = veT`<span></span>`;
+		const summaryXp = veT`<span class="ve-charsheet__identity-xp"></span>`;
+
 		const iptName = ComponentUiUtil.getIptStr(this._parent, "name", {html: `<input class="ve-form-control ve-charsheet__ipt-name" aria-label="Character name" placeholder="Unnamed character">`});
 		const iptPlayer = ComponentUiUtil.getIptStr(this._parent, "playerName", {html: `<input class="ve-form-control ve-charsheet__ipt-line" aria-label="Player name">`});
 		const iptAlignment = ComponentUiUtil.getIptStr(this._parent, "alignment", {html: `<input class="ve-form-control ve-charsheet__ipt-line" aria-label="Alignment">`, autocomplete: CharSheetConsts.ALIGNMENTS});
@@ -102,6 +114,7 @@ export class CharSheetUiStats {
 			});
 			btnLevelUp.disabled = this._derived.totalLevel >= CharSheetConsts.LEVEL_MAX && !!this._state.classes.length;
 			btnLevelUp.title = this._state.classes.length ? "Level up" : "Choose a class";
+			summaryClass.vee.html(classes.join(" / "));
 			dispClass.vee.empty().vee.appends(veT`<div class="ve-flex-v-center ve-w-100">
 				<span class="ve-charsheet__attr-text">${classes.join(" / ") || `<span class="ve-muted">\u2014</span>`}</span>
 				${getBtnEdit("Change class/level (Build tab)", () => this._parent.setActiveTab("build", {focus: "class"}))}
@@ -118,8 +131,10 @@ export class CharSheetUiStats {
 		};
 
 		const hkBackground = () => {
+			const html = getEntityHtml("background", "background", ref => this._data.getBackground(ref));
+			summaryBackground.vee.html(this._state.background ? html : "");
 			dispBackground.vee.empty().vee.appends(veT`<div class="ve-flex-v-center ve-w-100">
-				<span class="ve-charsheet__attr-text">${getEntityHtml("background", "background", ref => this._data.getBackground(ref))}</span>
+				<span class="ve-charsheet__attr-text">${html}</span>
 				${getBtnEdit("Choose background", () => this._parent.pPickBackground())}
 			</div>`);
 		};
@@ -127,8 +142,10 @@ export class CharSheetUiStats {
 		hkBackground();
 
 		const hkRace = () => {
+			const html = getEntityHtml("race", "race", ref => this._data.getRace(ref));
+			summaryRace.vee.html(this._state.race ? html : "");
 			dispRace.vee.empty().vee.appends(veT`<div class="ve-flex-v-center ve-w-100">
-				<span class="ve-charsheet__attr-text">${getEntityHtml("race", "race", ref => this._data.getRace(ref))}</span>
+				<span class="ve-charsheet__attr-text">${html}</span>
 				${getBtnEdit("Choose race", () => this._parent.pPickRace())}
 			</div>`);
 		};
@@ -136,14 +153,24 @@ export class CharSheetUiStats {
 		hkRace();
 
 		const hkXp = () => {
+			if (!this._state.classes.length) {
+				summaryXp.vee.txt("");
+				return dispXpHint.vee.txt("");
+			}
 			const lvlXp = this._derived.levelFromXp;
 			const lvl = this._derived.totalLevel;
 			const xpNext = Parser.LEVEL_XP_REQUIRED[lvl];
-			if (!this._state.classes?.length) return dispXpHint.vee.txt("");
-			if (lvlXp > lvl) return dispXpHint.vee.html(`<span class="ve-charsheet__text-success">Enough XP for level ${lvlXp}!</span>`);
+			const xp = this._state.xp.toLocaleString();
+			summaryXp.vee.toggleClass("ve-charsheet__text-success", lvlXp > lvl);
+			if (lvlXp > lvl) {
+				summaryXp.vee.txt(`${xp} XP · Level ${lvlXp} available`);
+				return dispXpHint.vee.html(`<span class="ve-charsheet__text-success">Enough XP for level ${lvlXp}!</span>`);
+			}
+			summaryXp.vee.txt(xpNext == null ? `${xp} XP` : `${xp} / ${xpNext.toLocaleString()} XP`);
 			dispXpHint.vee.txt(xpNext != null ? `Level ${lvl + 1} at ${xpNext.toLocaleString()} XP` : "");
 		};
 		this._parent._addHookBase("classes", hkXp);
+		this._parent._addHookBase("xp", hkXp);
 		this._addHookDerived("levelFromXp", hkXp);
 		this._addHookDerived("totalLevel", hkXp);
 		hkXp();
@@ -153,7 +180,7 @@ export class CharSheetUiStats {
 			<div class="ve-charsheet__attr-label">${label}${eleHint}</div>
 		</div>`;
 
-		return veT`<div class="ve-charsheet__header">
+		const fields = veT`<div class="ve-charsheet__header ve-charsheet__collapsed" id="charsheet-identity-fields">
 			<div class="ve-charsheet__header-name">
 				${iptName}
 				<div class="ve-charsheet__attr-label">Character Name</div>
@@ -166,6 +193,30 @@ export class CharSheetUiStats {
 				${getAttr("Alignment", iptAlignment)}
 				${getAttr("XP", iptXp, dispXpHint)}
 			</div>
+		</div>`;
+
+		const summary = veT`<div class="ve-charsheet__identity-summary">
+			${name}
+			<div class="ve-charsheet__identity-meta">${summaryClass}${summaryRace}${summaryBackground}</div>
+			${summaryXp}
+		</div>`;
+		const editTitle = veT`<strong class="ve-hidden">Character Details</strong>`;
+		const editLabel = `<span aria-hidden="true" class="glyphicon glyphicon-pencil"></span> Edit`;
+		const btnEdit = veT`<button class="ve-btn ve-btn-xs ve-btn-default" aria-expanded="false" aria-controls="charsheet-identity-fields" title="Edit character details and level up">${editLabel}</button>`
+			.vee.onn("click", () => {
+				const isEditing = !fields.classList.toggle("ve-charsheet__collapsed");
+				btnEdit.vee.attr("aria-expanded", `${isEditing}`).vee.html(isEditing ? "Done" : editLabel);
+				summary.vee.toggle(!isEditing);
+				editTitle.vee.toggle(isEditing);
+				if (isEditing) iptName.focus();
+			});
+		return veT`<div>
+			<div class="ve-charsheet__identity no-print">
+				${summary}
+				${editTitle}
+				${btnEdit}
+			</div>
+			${fields}
 		</div>`;
 	}
 
@@ -540,7 +591,7 @@ export class CharSheetUiStats {
 
 	// region Attacks
 
-	_getAttackName (atk) {
+	_getAttackName (atk, {isPinned}) {
 		if (atk.isItem || atk.isSpell) return CharSheetUiUtil.getEntityLinkHtml({tag: atk.isItem ? "item" : "spell", name: atk.name, source: atk.source});
 		if (!atk.isCustom) {
 			if (atk.name === "Unarmed Strike") return Renderer.get().render("{@quickref Making an Attack||3||Unarmed Strike}");
@@ -558,9 +609,32 @@ export class CharSheetUiStats {
 			text: atk.notes,
 		});
 		const btn = CharSheetUiUtil.getHomebrewButton({name: atk.name, entry, fnEdit: () => this._pEditCustomAttack(atk.customId), isShowTag: true});
+		if (isPinned) return btn;
 		const btnRemove = CharSheetUiUtil.getBtnIcon({icon: "glyphicon glyphicon-trash", title: `Remove ${atk.name}`, clazz: "ve-charsheet__remove ve-btn-xxs ve-ml-auto"})
 			.vee.onn("click", () => this._parent.removeCustomEntry("customAttacks", atk.customId));
 		return veT`<span class="ve-flex-v-center">${btn}${btnRemove}</span>`;
+	}
+
+	_render_attackRow (atk, {isPinned = false} = {}) {
+		const eleName = this._getAttackName(atk, {isPinned});
+		const eleAttack = atk.attackBonus != null
+			? veT`<button class="ve-charsheet__rollable ve-charsheet__attack-btn" title="${CharSheetUiUtil.getTitle([...(atk.attackBreakdown || []), atk.range ? `Range ${atk.range}${atk.isCustom ? "" : " ft."}` : null, "", CharSheetUiUtil.getRollHint()]).qq()}">${UiUtil.intToBonus(atk.attackBonus)}</button>`
+				.vee.onn("click", evt => CharSheetUiUtil.pRollD20({evt, rollerName: this._getRollerName(), label: `${atk.name} Attack`, bonus: atk.attackBonus}))
+			: veT`<span class="ve-small">${(atk.saveText || "\u2014").qq()}</span>`;
+
+		const getBtnDamage = (dice, label) => veT`<button class="ve-charsheet__rollable ve-charsheet__attack-btn" title="${label ? `${label}\n` : ""}${CharSheetUiUtil.getRollHint({isDamage: true})}">${dice.qq()}</button>`
+			.vee.onn("click", evt => CharSheetUiUtil.pRollDamage({evt, rollerName: this._getRollerName(), label: `${atk.name} Damage`, dice}));
+
+		return veT`<div class="ve-charsheet__attack-row">
+			<div class="ve-charsheet__attack-name">${eleName}</div>
+			<div class="ve-text-center">${eleAttack}</div>
+			<div class="ve-flex-v-center ve-flex-wrap">
+				${atk.damage ? getBtnDamage(atk.damage) : `<span class="ve-muted">\u2014</span>`}
+				${atk.damageAlt ? veT`<span class="ve-muted ve-mx-1">/</span>` : null}
+				${atk.damageAlt ? getBtnDamage(atk.damageAlt, "Two-handed (versatile)") : null}
+				<span class="ve-ml-1 ve-small">${(atk.damageType || "").qq()}</span>
+			</div>
+		</div>`;
 	}
 
 	_render_attacks () {
@@ -568,27 +642,7 @@ export class CharSheetUiStats {
 
 		const hk = () => {
 			wrpRows.vee.empty();
-			this._derived.attacks.forEach(atk => {
-				const eleName = this._getAttackName(atk);
-				const eleAttack = atk.attackBonus != null
-					? veT`<button class="ve-charsheet__rollable ve-charsheet__attack-btn" title="${CharSheetUiUtil.getTitle([...(atk.attackBreakdown || []), atk.range ? `Range ${atk.range}${atk.isCustom ? "" : " ft."}` : null, "", CharSheetUiUtil.getRollHint()]).qq()}">${UiUtil.intToBonus(atk.attackBonus)}</button>`
-						.vee.onn("click", evt => CharSheetUiUtil.pRollD20({evt, rollerName: this._getRollerName(), label: `${atk.name} Attack`, bonus: atk.attackBonus}))
-					: veT`<span class="ve-small">${(atk.saveText || "\u2014").qq()}</span>`;
-
-				const getBtnDamage = (dice, label) => veT`<button class="ve-charsheet__rollable ve-charsheet__attack-btn" title="${label ? `${label}\n` : ""}${CharSheetUiUtil.getRollHint({isDamage: true})}">${dice.qq()}</button>`
-					.vee.onn("click", evt => CharSheetUiUtil.pRollDamage({evt, rollerName: this._getRollerName(), label: `${atk.name} Damage`, dice}));
-
-				wrpRows.vee.appends(veT`<div class="ve-charsheet__attack-row">
-					<div class="ve-charsheet__attack-name">${eleName}</div>
-					<div class="ve-text-center">${eleAttack}</div>
-					<div class="ve-flex-v-center ve-flex-wrap">
-						${atk.damage ? getBtnDamage(atk.damage) : `<span class="ve-muted">\u2014</span>`}
-						${atk.damageAlt ? veT`<span class="ve-muted ve-mx-1">/</span>` : null}
-						${atk.damageAlt ? getBtnDamage(atk.damageAlt, "Two-handed (versatile)") : null}
-						<span class="ve-ml-1 ve-small">${(atk.damageType || "").qq()}</span>
-					</div>
-				</div>`);
-			});
+			this._derived.attacks.forEach(atk => wrpRows.vee.appends(this._render_attackRow(atk)));
 		};
 		this._addHookDerived("attacks", hk);
 		hk();
@@ -598,6 +652,7 @@ export class CharSheetUiStats {
 
 		return CharSheetUiUtil.getBox({
 			label: "Attacks &amp; Spellcasting",
+			clazz: "ve-charsheet__attacks",
 			eleControls: btnAddCustom,
 			body: veT`<div class="ve-flex-col">
 				<div class="ve-charsheet__attack-row ve-charsheet__attack-head"><div>Name</div><div class="ve-text-center">To Hit</div><div>Damage / Type</div></div>
@@ -671,7 +726,7 @@ export class CharSheetUiStats {
 		});
 	}
 
-	_render_equipment_row (itemState) {
+	_render_equipment_row (itemState, {isPinned = false} = {}) {
 		const item = itemState.isCustom ? null : this._data.getItem(itemState);
 		const iptQty = veT`<input class="ve-form-control ve-input-xs ve-text-center ve-charsheet__ipt-qty" title="Quantity" aria-label="${itemState.name.qq()} quantity">`;
 		iptQty.vee.val(itemState.quantity ?? 1);
@@ -680,7 +735,7 @@ export class CharSheetUiStats {
 			if (!Number.isFinite(n)) return iptQty.vee.val(itemState.quantity ?? 1);
 			this._parent.setItemQuantity(itemState.id, n);
 		});
-		const btnRemove = CharSheetUiUtil.getBtnRemove(`Remove ${itemState.name}`)
+		const btnRemove = isPinned ? null : CharSheetUiUtil.getBtnRemove(`Remove ${itemState.name}`)
 			.vee.onn("click", () => this._parent.removeItem(itemState.id));
 
 		return veT`<div class="ve-charsheet__item-row ${itemState.isEquipped && itemState.quantity !== 0 ? "ve-charsheet__item-row--equipped" : ""}">
@@ -818,6 +873,82 @@ export class CharSheetUiStats {
 
 	/* -------------------------------------------- */
 
+	// region Pinned actions
+
+	_render_pins () {
+		const btnEdit = CharSheetUiUtil.getBtnIcon({icon: "glyphicon glyphicon-pushpin", title: "Choose pinned actions", text: "Edit Pins"})
+			.vee.onn("click", async () => {
+				await this._parent.pEditPins();
+				btnEdit.focus({preventScroll: true});
+			});
+		const wrpRows = veT`<div class="ve-charsheet__pin-rows"></div>`;
+		const wrpSlots = veT`<div class="ve-charsheet__pin-slots"></div>`;
+
+		let hasSpell;
+		const hkSlots = () => {
+			const ixFocus = [...wrpSlots.querySelectorAll("button")].indexOf(document.activeElement);
+			wrpSlots.vee.empty();
+			if (!hasSpell) return;
+			const trackers = Array.from({length: 9}, (_, i) => this._spells.getSlotTrackers(i + 1, {isCompact: true})).flat();
+			if (!trackers.length) return;
+			wrpSlots.append(veT`<b>Spell Slots</b>`, ...trackers);
+			if (~ixFocus) wrpSlots.querySelectorAll("button")[ixFocus]?.focus({preventScroll: true});
+		};
+		const hkRows = () => {
+			const pins = this._parent.getPinnedActions();
+			hasSpell = pins.some(it => it.spell);
+			wrpRows.vee.empty();
+			if (!pins.length) wrpRows.vee.appends(veT`<span class="ve-muted ve-small">Pin attacks, spells, items or features here.</span>`);
+			pins.forEach(pin => wrpRows.vee.appends(this._render_pin(pin)));
+			hkSlots();
+		};
+		["attacks", "spells", "resources", "features"].forEach(prop => this._addHookDerived(prop, hkRows));
+		["items", "pinnedActions"].forEach(prop => this._parent._addHookBase(prop, hkRows));
+		this._addHookDerived("spellcasting", hkSlots);
+		["spellSlotsSpent", "pactSlotsSpent", "arcanumSpent"].forEach(prop => this._parent._addHookBase(prop, hkSlots));
+		hkRows();
+
+		return CharSheetUiUtil.getBox({
+			label: "Pinned Actions",
+			isLabelTop: true,
+			eleControls: btnEdit,
+			body: veT`<div>${wrpRows}${wrpSlots}</div>`,
+			clazz: "ve-charsheet__pins no-print",
+		});
+	}
+
+	_render_pin ({attack, item, resource, spell, feature}) {
+		if (attack) return this._render_attackRow(attack, {isPinned: true});
+		if (item) return this._render_equipment_row(item, {isPinned: true});
+		if (resource) return this._render_resourceRow(resource);
+		if (spell) {
+			const times = spell.isCustom ? [] : this._data.getSpell(spell)?.time || [];
+			const time = times.map(it => it.number === 1 && [Parser.SP_TM_ACTION, Parser.SP_TM_B_ACTION, Parser.SP_TM_REACTION].includes(it.unit)
+				? Parser.spTimeUnitToFull(it.unit)
+				: Parser.spTimeToShort(it)).join(" / ");
+			return veT`<div class="ve-charsheet__pin-spell">
+				<div>
+					${this._spells.getSpellName(spell)}
+					${spell.isPrepared ? null : `<span class="ve-small ve-muted">Unprepared</span>`}
+				</div>
+				<span>${spell.level ? Parser.getOrdinalForm(spell.level) : "Cantrip"}</span>
+				<span>${time.qq()}</span>
+			</div>`;
+		}
+
+		const name = feature.customId
+			? CharSheetUiUtil.getHomebrewButton({name: feature.name, entry: feature.entry, fnEdit: () => this._pEditCustomFeature(feature.customId)})
+			: CharSheetUiUtil.getFeatureHtml(feature);
+		return veT`<div class="ve-split-v-center">
+			<span>${name}</span>
+			<span class="ve-muted ve-small ve-ml-1">${(feature.sourceLabel || "").qq()}</span>
+		</div>`;
+	}
+
+	// endregion
+
+	/* -------------------------------------------- */
+
 	// region Personality and features
 
 	static _PERSONALITY_META = [
@@ -866,7 +997,11 @@ export class CharSheetUiStats {
 				clazz: "ve-charsheet__box--white",
 			});
 		});
-		return veT`<div class="ve-charsheet__box--gray ve-charsheet__personality">${boxes}</div>`;
+		const fields = veT`<div class="ve-charsheet__box--gray ve-charsheet__collapsed" id="charsheet-personality-fields">${boxes}</div>`;
+		const btn = veT`<button class="ve-charsheet__fold no-print" aria-expanded="false" aria-controls="charsheet-personality-fields">
+			<span class="ve-caret" aria-hidden="true"></span> Personality, Ideals, Bonds &amp; Flaws
+		</button>`.vee.onn("click", () => btn.vee.attr("aria-expanded", `${!fields.classList.toggle("ve-charsheet__collapsed")}`));
+		return veT`<div class="ve-charsheet__personality">${btn}${fields}</div>`;
 	}
 
 	_render_features () {

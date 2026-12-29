@@ -83,6 +83,7 @@ const ITEMS = [
 const SPELLS = [
 	{name: "Thaumaturgy", source: "PHB", level: 0},
 	{name: "Hellish Rebuke", source: "PHB", level: 1},
+	{name: "Fire Bolt", source: "PHB", level: 0, spellAttack: ["R"], scalingLevelDice: {scaling: {1: "1d10", 5: "2d10"}}},
 ];
 
 const getKey = (name, source) => `${name}|${source}`.toLowerCase();
@@ -392,15 +393,63 @@ describe("Character sheet state", () => {
 		expect(ui.getItemState("i")).toMatchObject({quantity: 0, isEquipped: false, isAttuned: false});
 	});
 
+	it("Should keep one pin for a weapon as equipment and attack bonuses change", () => {
+		const ui = getUi({
+			items: [{id: "sword", name: "Longsword", source: "PHB", quantity: 1, isEquipped: true}],
+			pinnedActions: ["item:sword"],
+		});
+		expect([...ui.getPinOptions().values()].filter(it => it.name === "Longsword")).toHaveLength(1);
+		expect(ui.getPinnedActions()[0].attack.attackBonus).toBe(2);
+		ui.setCustomEntry("customModifiers", {id: "bonus", target: "attack", value: 2});
+		expect(ui.getPinnedActions()[0].attack.attackBonus).toBe(4);
+		ui.toggleItemEquipped("sword");
+		expect(ui.getPinnedActions()[0].item.isEquipped).toBe(false);
+		ui.toggleItemEquipped("sword");
+		expect(ui.getPinnedActions()[0].attack.itemId).toBe("sword");
+		ui.removeItem("sword");
+		expect(ui.getPinnedActions()).toEqual([]);
+	});
+
+	it("Should resolve spell attacks, granted uses and features from the current character", () => {
+		const ui = getUi({
+			classes: [{id: "b", name: "Barbarian", source: "PHB", level: 4}],
+			race: {name: "Tiefling", source: "PHB"},
+			spells: [{id: "fire", name: "Fire Bolt", source: "PHB"}],
+			customFeatures: [{id: "r", name: "Rage", uses: 5}],
+		});
+		const pins = [...ui.getPinOptions()].filter(([, it]) => it.name === "Rage" || it.spell?.name === "Hellish Rebuke" || it.name === "Fire Bolt");
+		expect(pins).toHaveLength(4);
+		ui.setStateFrom({state: {...ui.getStateCopy(), pinnedActions: pins.map(([key]) => key)}});
+		const getPin = id => ui.getPinnedActions().find(it => it.resource?.id === id);
+		expect(getPin("custom:r").resource.remaining).toBe(5);
+		ui.setResourceSpent("class:b:rage", 1);
+		expect(getPin("class:b:rage").resource.remaining).toBe(2);
+		expect(ui.getPinnedActions().find(it => it.spell?.isGranted).resource.max).toBe(1);
+		expect(ui.getPinnedActions().find(it => it.attack).attack.damage).toBe("1d10");
+		ui.doLevelUp({classId: "b"});
+		expect(ui.getPinnedActions().find(it => it.attack).attack.damage).toBe("2d10");
+		ui.setStateFrom({state: {name: "Another character"}}, true);
+		expect(ui.getPinnedActions()).toEqual([]);
+	});
+
+	it("Should ignore unavailable pins and reject malformed pin lists", () => {
+		const ui = getUi({pinnedActions: ["feature:missing", "unarmed"]});
+		expect(ui.getPinnedActions().map(it => it.name)).toEqual(["Unarmed Strike"]);
+		for (const pinnedActions of ["unarmed", [""], [null], [{}], ["unarmed", "unarmed"]]) {
+			expect(ui.getImportState({pinnedActions})).toBeNull();
+		}
+	});
+
 	it("Should accept exports and default missing fields from older versions", () => {
 		const ui = getUi({
 			name: "A & B",
+			pinnedActions: ["feature:custom:x", "unarmed"],
 			customFeatures: [{id: "x", name: "Second Chance", uses: 2}],
 			customModifiers: [{id: "y", target: "ac", value: 1}, {id: "z", target: "prof:skill", value: "stealth"}],
 		});
 		const {state} = ui.getSaveableState();
 		expect(ui.getImportState(state)).toEqual(state);
-		expect(ui.getImportState({name: "Old sheet"})).toMatchObject({name: "Old sheet", classes: [], customFeatures: []});
+		expect(ui.getImportState({name: "Old sheet"})).toMatchObject({name: "Old sheet", classes: [], customFeatures: [], pinnedActions: []});
 	});
 
 	it("Should reject malformed imports before changing the active character", () => {

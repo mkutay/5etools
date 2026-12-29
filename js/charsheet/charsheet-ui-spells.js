@@ -119,19 +119,15 @@ export class CharSheetUiSpells {
 	_render_levels (wrp) {
 		wrp.vee.empty();
 
-		const {slots, pact, mysticArcanum, maxSpellLevel} = this._derived.spellcasting;
+		const {maxSpellLevel, casters} = this._derived.spellcasting;
 		const spells = this._derived.spells;
-		const isAnyPreparer = this._derived.spellcasting.casters.some(it => it.preparedCount != null);
-		const casters = this._derived.spellcasting.casters;
+		const isAnyPreparer = casters.some(it => it.preparedCount != null);
 
 		for (let level = 0; level <= 9; ++level) {
 			const spellsAtLevel = spells.filter(it => it.level === level);
-			const slotCount = level ? slots[level - 1] : 0;
-			const isPactLevel = pact && pact.level === level;
 			if (level > Math.max(maxSpellLevel, 1) && !spellsAtLevel.length) continue;
 
-			const isArcanum = !!mysticArcanum?.includes(level);
-			const ele = this._render_level({level, spellsAtLevel, slotCount, isPactLevel, pact, isArcanum, isAnyPreparer, casters});
+			const ele = this._render_level({level, spellsAtLevel, isAnyPreparer, casters});
 			if (!casters.length && !spellsAtLevel.length) ele.vee.addClass("ve-charsheet__print-only");
 			wrp.vee.appends(ele);
 		}
@@ -150,6 +146,15 @@ export class CharSheetUiSpells {
 		return sel;
 	}
 
+	getSpellName (sp) {
+		const tags = [
+			sp.isConcentration ? `<span class="ve-charsheet__spell-tag" title="Concentration">C</span>` : "",
+			sp.isRitual ? `<span class="ve-charsheet__spell-tag" title="Ritual">R</span>` : "",
+		].join("");
+
+		return veT`<span class="ve-charsheet__spell-name">${sp.isCustom ? this._getCustomSpellName(sp) : CharSheetUiUtil.getEntityLinkHtml({tag: "spell", name: sp.name, source: sp.source})}${tags}</span>`;
+	}
+
 	_getCustomSpellName (sp) {
 		const entry = CharSheetHomebrew.getPreviewEntry({
 			name: sp.name,
@@ -166,40 +171,54 @@ export class CharSheetUiSpells {
 		if (edited) this._parent.setCustomSpell(edited);
 	}
 
-	_render_level ({level, spellsAtLevel, slotCount, isPactLevel, pact, isArcanum, isAnyPreparer, casters}) {
-		const spent = Math.min(slotCount, this._state.spellSlotsSpent?.[level] || 0);
+	/** Use the same manual counters on the spellbook and the compact Character view. */
+	getSlotTrackers (level, {isCompact = false} = {}) {
+		const {slots, pact, mysticArcanum} = this._derived.spellcasting;
+		const slotCount = slots[level - 1];
+		const ordinal = Parser.getOrdinalForm(level);
+		const trackers = [];
+		const add = (label, bubbles, title = "") => trackers.push(veT`<div class="ve-flex-v-center ve-charsheet__spell-slots">
+			<span class="ve-small ve-mr-1" title="${title}">${label}</span>${bubbles}
+		</div>`);
 
-		const bubblesSlots = [...new Array(slotCount)].map((_, i) => CharSheetUiUtil.getBubble({
-			isActive: i < spent,
-			clazz: "ve-clickable",
-			title: `Level ${level} slot ${i + 1} (click to ${i < spent ? "restore" : "spend"})`,
-		})
-			.vee.onn("click", () => this._parent.setSpellSlotsSpent(level, i < spent ? i : i + 1)));
+		if (slotCount) {
+			const spent = Math.min(slotCount, this._state.spellSlotsSpent?.[level] || 0);
+			const bubbles = [...new Array(slotCount)].map((_, i) => CharSheetUiUtil.getBubble({
+				isActive: i < spent,
+				clazz: "ve-clickable",
+				title: `Level ${level} slot ${i + 1} (click to ${i < spent ? "restore" : "spend"})`,
+			})
+				.vee.onn("click", () => this._parent.setSpellSlotsSpent(level, i < spent ? i : i + 1)));
+			add(isCompact ? ordinal : `${slotCount} slot${slotCount === 1 ? "" : "s"}`, bubbles);
+		}
 
-		let elePact = null;
-		if (isPactLevel) {
+		if (pact?.level === level) {
 			const pactSpent = Math.min(pact.count, this._state.pactSlotsSpent || 0);
 			const bubblesPact = [...new Array(pact.count)].map((_, i) => CharSheetUiUtil.getBubble({
 				isActive: i < pactSpent,
 				clazz: "ve-clickable ve-charsheet__bubble--pact",
-				title: "Expended Pact Magic slot (click to toggle; restored on a short rest)",
+				title: `Level ${level} Pact Magic slot ${i + 1} (click to ${i < pactSpent ? "restore" : "spend"}; restored on a short rest)`,
 			})
 				.vee.onn("click", () => this._state.pactSlotsSpent = i < pactSpent ? i : i + 1));
-			elePact = veT`<div class="ve-flex-v-center ve-charsheet__spell-slots"><span class="ve-small ve-mr-1">Pact ${pact.count}</span>${bubblesPact}</div>`;
+			add(`Pact ${isCompact ? ordinal : pact.count}`, bubblesPact);
 		}
 
-		let eleArcanum = null;
-		if (isArcanum) {
+		if (mysticArcanum?.includes(level)) {
 			const isSpent = !!this._state.arcanumSpent?.[level];
 			const bubble = CharSheetUiUtil.getBubble({
 				isActive: isSpent,
 				clazz: "ve-clickable ve-charsheet__bubble--pact",
-				title: "Mystic Arcanum used (click to toggle; restored on a long rest)",
+				title: `Level ${level} Mystic Arcanum (click to ${isSpent ? "restore" : "spend"}; restored on a long rest)`,
 			})
 				.vee.onn("click", () => this._parent.toggleArcanumSpent(level));
-			eleArcanum = veT`<div class="ve-flex-v-center ve-charsheet__spell-slots"><span class="ve-small ve-mr-1" title="Cast one ${Parser.getOrdinalForm(level)}-level spell once per long rest, without a slot">Mystic Arcanum</span>${bubble}</div>`;
+			add(isCompact ? `Arcanum ${ordinal}` : "Mystic Arcanum", bubble, `Cast one ${ordinal}-level spell once per long rest, without a slot`);
 		}
+		return trackers;
+	}
 
+	_render_level ({level, spellsAtLevel, isAnyPreparer, casters}) {
+		const {pact} = this._derived.spellcasting;
+		const trackers = level ? this.getSlotTrackers(level) : [];
 		const rows = spellsAtLevel.map(sp => {
 			const isPrepareable = level > 0 && isAnyPreparer && !sp.isAlwaysPrepared;
 			const bubble = level === 0 || !isAnyPreparer
@@ -219,14 +238,9 @@ export class CharSheetUiSpells {
 
 			const selClass = this._getSelSpellClass({sp, casters});
 
-			const tags = [
-				sp.isConcentration ? `<span class="ve-charsheet__spell-tag" title="Concentration">C</span>` : "",
-				sp.isRitual ? `<span class="ve-charsheet__spell-tag" title="Ritual">R</span>` : "",
-			].join("");
-
 			return veT`<div class="ve-charsheet__spell-row">
 				${bubble}
-				<span class="ve-charsheet__spell-name">${sp.isCustom ? this._getCustomSpellName(sp) : CharSheetUiUtil.getEntityLinkHtml({tag: "spell", name: sp.name, source: sp.source})}${tags}</span>
+				${this.getSpellName(sp)}
 				${sp.grantLabel ? `<span class="ve-muted ve-small ve-ml-1 ve-charsheet__spell-grant">${sp.grantLabel.qq()}</span>` : null}
 				${selClass}
 				${btnRemove}
@@ -239,11 +253,9 @@ export class CharSheetUiSpells {
 				${level === 0
 		? `<div class="ve-charsheet__spell-level-title">Cantrips</div>`
 		: veT`<div class="ve-flex-col ve-w-100">
-					${slotCount ? veT`<div class="ve-flex-v-center ve-charsheet__spell-slots"><span class="ve-small ve-mr-1">${slotCount} slot${slotCount === 1 ? "" : "s"}</span>${bubblesSlots}</div>` : null}
-					${elePact}
-					${eleArcanum}
-					${!slotCount && !elePact && !eleArcanum && pact && level < pact.level ? `<div class="ve-small ve-muted" title="Pact Magic slots are always cast at their own level">Cast with Pact slots (${Parser.getOrdinalForm(pact.level)} level)</div>` : null}
-					${!slotCount && !elePact && !eleArcanum && !(pact && level < pact.level) ? `<div class="ve-small ve-muted">No slots</div>` : null}
+					${trackers}
+					${!trackers.length && pact && level < pact.level ? `<div class="ve-small ve-muted" title="Pact Magic slots are always cast at their own level">Cast with Pact slots (${Parser.getOrdinalForm(pact.level)} level)</div>` : null}
+					${!trackers.length && !(pact && level < pact.level) ? `<div class="ve-small ve-muted">No slots</div>` : null}
 				</div>`}
 			</div>
 			<div class="ve-flex-col">

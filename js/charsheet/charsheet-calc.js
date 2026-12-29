@@ -1443,6 +1443,8 @@ class _CharSheetDerivedBuilder {
 		};
 	}
 
+	_getGrantedSpellResourceId (granted) { return `spell:${granted.uid}:${granted.sourceLabel}`; }
+
 	_getSpells ({spellcasting}) {
 		const out = [];
 
@@ -1453,6 +1455,7 @@ class _CharSheetDerivedBuilder {
 			if (out.some(it => it.name === spell.name && it.source === spell.source && it.isGranted)) return;
 			out.push({
 				id: `granted:${granted.uid}:${granted.sourceLabel}`,
+				resourceId: this._getGrantedSpellResourceId(granted),
 				name: spell.name,
 				source: spell.source,
 				level: spell.level,
@@ -1513,7 +1516,7 @@ class _CharSheetDerivedBuilder {
 
 		this._itemMetas
 			.filter(({state, item}) => state.isEquipped && item && (item.weapon || ["M", "R"].includes(CharSheetCalc.getItemTypeAbv(item))))
-			.forEach(({item}) => {
+			.forEach(({state, item}) => {
 				const typeAbv = CharSheetCalc.getItemTypeAbv(item);
 				const props = CharSheetCalc.getItemPropertyAbvs(item);
 				const isRanged = typeAbv === "R";
@@ -1556,6 +1559,7 @@ class _CharSheetDerivedBuilder {
 					name: item.name,
 					source: item.source,
 					isItem: true,
+					itemId: state.id,
 					attackBonus,
 					attackBreakdown,
 					damage: this._getDamageString(dmgDice, damageBonus),
@@ -1587,7 +1591,7 @@ class _CharSheetDerivedBuilder {
 			|| spellcasting.otherAbilities[0];
 		spells
 			.filter(it => it.level === 0)
-			.forEach(({name, source, classId, ability}) => {
+			.forEach(({id, name, source, classId, ability}) => {
 				const castingMeta = getCastingMeta({classId, ability});
 				const spellAttack = castingMeta?.attackBonus ?? null;
 				const spellDc = castingMeta?.saveDc ?? null;
@@ -1602,6 +1606,7 @@ class _CharSheetDerivedBuilder {
 					name: spell.name,
 					source: spell.source,
 					isSpell: true,
+					spellId: id,
 					attackBonus: isAttack ? spellAttack : null,
 					saveText: !isAttack && save ? `DC ${spellDc ?? "\u2014"} ${save.slice(0, 3).toUpperCase()}` : null,
 					damage: scaled.dice,
@@ -1727,7 +1732,7 @@ class _CharSheetDerivedBuilder {
 			if (!meta) return;
 			const spell = this._data.getSpell(granted.uid);
 			if (!spell) return;
-			const id = `spell:${granted.uid}:${granted.sourceLabel}`;
+			const id = this._getGrantedSpellResourceId(granted);
 			if (out.some(it => it.id === id)) return;
 			out.push(this._getResourceMeta({id, name: spell.name, max: meta.uses, recharge: meta.recharge, tag: `{@spell ${spell.name}|${spell.source}}`, sourceLabel: granted.sourceLabel}));
 		});
