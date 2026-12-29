@@ -1,0 +1,305 @@
+import "../../js/parser.js";
+import "../../js/utils.js";
+import "../../js/render.js";
+import "../../js/utils-config.js";
+import "../../js/utils-ui.js";
+import {CharSheetCalc} from "../../js/charsheet/charsheet-calc.js";
+import {CharSheetEquipmentUtil} from "../../js/charsheet/charsheet-equipment.js";
+import {CharSheetHomebrew} from "../../js/charsheet/charsheet-homebrew.js";
+import {CharSheetResources} from "../../js/charsheet/charsheet-resources.js";
+
+/* -------------------------------------------- */
+
+const getFeature = (name, level, className) => ({name, level, className, classSource: "PHB", source: "PHB"});
+
+const CLS_BARBARIAN = {
+	name: "Barbarian",
+	source: "PHB",
+	hd: {number: 1, faces: 12},
+	proficiency: ["str", "con"],
+	startingProficiencies: {armor: ["light", "medium", "{@item shield|phb|shields}"], weapons: ["simple", "martial"]},
+	classFeatures: [
+		[getFeature("Rage", 1, "Barbarian"), getFeature("Unarmored Defense", 1, "Barbarian")],
+		[getFeature("Reckless Attack", 2, "Barbarian")],
+		[{...getFeature("Primal Path", 3, "Barbarian"), gainSubclassFeature: true}],
+		[getFeature("Ability Score Improvement", 4, "Barbarian")],
+	],
+	classTableGroups: [
+		{
+			colLabels: ["Rages", "Rage Damage"],
+			rows: [...new Array(20)].map((_, i) => [i >= 19 ? "Unlimited" : `${i < 2 ? 2 : i < 5 ? 3 : 4}`, {type: "bonus", value: 2}]),
+		},
+	],
+	subclasses: [],
+};
+
+const CLS_BARD = {
+	name: "Bard",
+	source: "PHB",
+	hd: {number: 1, faces: 8},
+	proficiency: ["dex", "cha"],
+	classFeatures: [
+		[getFeature("Bardic Inspiration", 1, "Bard")],
+		[],
+		[],
+		[],
+		[getFeature("Font of Inspiration", 5, "Bard")],
+	],
+	subclasses: [],
+};
+
+const RACE_TIEFLING = {
+	name: "Tiefling",
+	source: "PHB",
+	size: ["M"],
+	speed: 30,
+	additionalSpells: [
+		{
+			ability: "cha",
+			known: {1: ["thaumaturgy#c"]},
+			innate: {3: {daily: {1: ["hellish rebuke#2"]}}},
+		},
+	],
+	entries: [],
+};
+
+const ITEMS = [
+	{name: "Chain Mail", source: "PHB", type: "HA", ac: 16, rarity: "none", weight: 55},
+	{name: "Leather Armor", source: "PHB", type: "LA", ac: 11, rarity: "none", weight: 10},
+	{name: "Longsword", source: "PHB", type: "M", weapon: true, weaponCategory: "martial", rarity: "none", weight: 3},
+	{name: "Handaxe", source: "PHB", type: "M", weapon: true, weaponCategory: "simple", rarity: "none", weight: 2},
+	{name: "+1 Longsword", source: "DMG", type: "M", weapon: true, weaponCategory: "martial", rarity: "uncommon", bonusWeapon: "+1"},
+	{name: "Lute", source: "PHB", type: "INS", rarity: "none", weight: 2},
+	{name: "Backpack", source: "PHB", type: "G", rarity: "none", weight: 5},
+	{name: "Torch", source: "PHB", type: "G", rarity: "none", weight: 1},
+	{name: "Explorer's Pack", source: "PHB", type: "G", rarity: "none", packContents: ["backpack|phb", {item: "torch|phb", quantity: 10}]},
+	{name: "Amulet", source: "PHB", type: "SCF", scfType: "holy", rarity: "none"},
+	{name: "Holy Symbol", source: "PHB", _isItemGroup: true, items: ["Amulet|phb"]},
+	{name: "Pouch", source: "PHB", type: "G", rarity: "none", weight: 1},
+];
+
+const SPELLS = [
+	{name: "Thaumaturgy", source: "PHB", level: 0},
+	{name: "Hellish Rebuke", source: "PHB", level: 1},
+];
+
+const getKey = (name, source) => `${name}|${source}`.toLowerCase();
+
+const DATA = {
+	_get (arr, ref) {
+		if (typeof ref === "string") {
+			const [name, source = "phb"] = ref.split("|");
+			ref = {name, source};
+		}
+		return arr.find(it => getKey(it.name, it.source) === getKey(ref.name, ref.source)) || null;
+	},
+	getRace (ref) { return this._get([RACE_TIEFLING], ref); },
+	getBackground () { return null; },
+	getFeat () { return null; },
+	getOptionalFeature () { return null; },
+	getClass (ref) { return this._get([CLS_BARBARIAN, CLS_BARD], ref); },
+	getSubclass () { return null; },
+	getSpell (ref) { return this._get(SPELLS, ref); },
+	getItem (ref) { return this._get(ITEMS, ref); },
+};
+
+const getDerived = (state = {}) => CharSheetCalc.getDerived({
+	state: {
+		abilityBase: {str: 15, dex: 14, con: 13, int: 10, wis: 10, cha: 16},
+		classes: [],
+		choices: {},
+		items: [],
+		...state,
+	},
+	data: DATA,
+});
+
+/* -------------------------------------------- */
+
+describe("Starting equipment", () => {
+	const defaultData = [
+		{a: ["chain mail|phb"], b: ["leather armor|phb", {item: "handaxe|phb", quantity: 2}]},
+		{a: [{equipmentType: "weaponMartial"}], b: [{equipmentType: "instrumentMusical"}]},
+		{_: ["explorer's pack|phb", {special: "insignia of rank"}, {item: "pouch|phb", containsValue: 1000}, "holy symbol|phb"]},
+	];
+	const groups = CharSheetEquipmentUtil.getGroups(defaultData);
+
+	it("Should parse groups and their options", () => {
+		expect(groups.length).toBe(3);
+		expect(groups[0].isChoice).toBe(true);
+		expect(groups[0].options.map(it => it.key)).toEqual(["a", "b"]);
+		expect(groups[2].isChoice).toBe(false);
+		expect(groups[2].options[0].entries.map(it => it.kind)).toEqual(["item", "special", "item", "item"]);
+	});
+
+	it("Should resolve the default options, unpacking packs", () => {
+		const picks = {
+			[CharSheetEquipmentUtil.getPickKey({groupIx: 1, optionKey: "a", entryIx: 0, n: 0})]: "longsword|phb",
+			[CharSheetEquipmentUtil.getPickKey({groupIx: 2, optionKey: "_", entryIx: 3, n: 0})]: "amulet|phb",
+		};
+		const resolved = CharSheetEquipmentUtil.getResolved({groups, picks, data: DATA});
+		expect(resolved.items.map(({item, quantity}) => `${item.name} x${quantity}`)).toEqual(["Chain Mail x1", "Longsword x1", "Backpack x1", "Torch x10", "Pouch x1", "Amulet x1"]);
+		expect(resolved.customItems).toEqual([{name: "Insignia of rank", quantity: 1, valueCp: 0}]);
+		expect(resolved.currencyCp).toBe(1000);
+		expect(resolved.missing).toEqual([]);
+		expect(CharSheetEquipmentUtil.getUnpickedCount({groups, picks, data: DATA})).toBe(0);
+	});
+
+	it("Should resolve chosen options, and report items still to pick", () => {
+		const picks = {0: "b", 1: "b"};
+		expect(CharSheetEquipmentUtil.getUnpickedCount({groups, picks, data: DATA})).toBe(2);
+
+		const resolved = CharSheetEquipmentUtil.getResolved({groups, picks, data: DATA, isUnpackPacks: false});
+		const names = resolved.items.map(({item, quantity}) => `${item.name} x${quantity}`);
+		expect(names).toContain("Leather Armor x1");
+		expect(names).toContain("Handaxe x2");
+		expect(names).toContain("Explorer's Pack x1");
+		expect(resolved.missing).toEqual(["musical instrument", "Holy Symbol"]);
+	});
+
+	it("Should only match mundane items to an equipment type", () => {
+		const martial = ITEMS.filter(it => CharSheetEquipmentUtil.isEquipmentTypeMatch("weaponMartial", it)).map(it => it.name);
+		expect(martial).toEqual(["Longsword"]);
+		expect(CharSheetEquipmentUtil.isEquipmentTypeMatch("focusSpellcastingHoly", ITEMS.find(it => it.name === "Amulet"))).toBe(true);
+	});
+
+	it("Should parse starting gold", () => {
+		expect(CharSheetEquipmentUtil.getGoldAlternative("{@dice 5d4 \u00D7 10|5d4 \u00D7 10|Starting Gold}")).toEqual({dice: "5d4", multiplier: 10});
+		expect(CharSheetEquipmentUtil.getGoldAlternative("{@dice 5d4|5d4|Starting Gold}")).toEqual({dice: "5d4", multiplier: 1});
+		expect(CharSheetEquipmentUtil.getCoinsFromCp(1234)).toEqual({gp: 12, sp: 3, cp: 4});
+	});
+});
+
+describe("Limited-use features", () => {
+	it("Should read uses from the class table", () => {
+		const getRage = level => getDerived({classes: [{id: "b", name: "Barbarian", source: "PHB", level}]}).resources.find(it => it.name === "Rage");
+		expect(getRage(1)).toMatchObject({id: "class:b:rage", max: 2, remaining: 2, recharge: CharSheetResources.RECHARGE_LONG});
+		expect(getRage(3).max).toBe(3);
+		expect(getRage(20).max).toBe(Infinity);
+	});
+
+	it("Should work out uses, dice, and recharge from the character", () => {
+		const getInspiration = level => getDerived({classes: [{id: "d", name: "Bard", source: "PHB", level}]}).resources.find(it => it.name === "Bardic Inspiration");
+		expect(getInspiration(1)).toMatchObject({max: 3, die: "d6", recharge: CharSheetResources.RECHARGE_LONG});
+		expect(getInspiration(5)).toMatchObject({max: 3, die: "d8", recharge: CharSheetResources.RECHARGE_SHORT});
+	});
+
+	it("Should track spent uses", () => {
+		const res = getDerived({classes: [{id: "b", name: "Barbarian", source: "PHB", level: 1}], resourcesSpent: {"class:b:rage": 5}}).resources[0];
+		expect(res.spent).toBe(2);
+		expect(res.remaining).toBe(0);
+	});
+
+	it("Should add spells cast a number of times per day", () => {
+		const d = getDerived({race: {name: "Tiefling", source: "PHB"}, classes: [{id: "b", name: "Barbarian", source: "PHB", level: 3}]});
+		expect(d.resources.find(it => it.name === "Hellish Rebuke")).toMatchObject({max: 1, recharge: CharSheetResources.RECHARGE_LONG});
+		expect(d.resources.some(it => it.name === "Thaumaturgy")).toBe(false);
+	});
+
+	it("Should parse spell recharge labels", () => {
+		expect(CharSheetResources.getSpellRechargeMeta("1/day")).toEqual({uses: 1, recharge: CharSheetResources.RECHARGE_LONG});
+		expect(CharSheetResources.getSpellRechargeMeta("2e/rest")).toEqual({uses: 2, recharge: CharSheetResources.RECHARGE_SHORT});
+		expect(CharSheetResources.getSpellRechargeMeta("at will")).toBe(null);
+	});
+});
+
+describe("Homebrew", () => {
+	const base = {classes: [{id: "b", name: "Barbarian", source: "PHB", level: 1}]};
+
+	it("Should apply numeric bonuses everywhere", () => {
+		const cur = getDerived(base);
+		const d = getDerived({
+			...base,
+			customModifiers: [
+				{id: "1", target: "ac", value: 1, label: "Cloak"},
+				{id: "2", target: "ability:str", value: 2},
+				{id: "3", target: "save:all", value: 1},
+				{id: "4", target: "skill:stealth", value: 3},
+				{id: "5", target: "speed", value: 10},
+				{id: "6", target: "hpPerLevel", value: 1},
+				{id: "7", target: "initiative", value: 2},
+				{id: "8", target: "attack", value: 1},
+				{id: "9", target: "ac", value: 5, isEnabled: false},
+			],
+		});
+
+		expect(d.ac.total).toBe(cur.ac.total + 1);
+		expect(d.ac.breakdown).toContain("Cloak +1");
+		expect(d.abilities.str.total).toBe(cur.abilities.str.total + 2);
+		expect(d.saves.dex.total).toBe(cur.saves.dex.total + 1);
+		expect(d.skills.stealth.total).toBe(cur.skills.stealth.total + 3);
+		expect(d.speed.walk).toBe(cur.speed.walk + 10);
+		expect(d.hp.max).toBe(cur.hp.max + 1);
+		expect(d.initiative.total).toBe(cur.initiative.total + 2);
+		// Strength 15 + 2 = 17 (+3), proficiency +2, homebrew +1
+		expect(d.attacks.find(it => it.name === "Unarmed Strike").attackBonus).toBe(3 + 2 + 1);
+	});
+
+	it("Should grant proficiencies, defenses, and senses", () => {
+		const d = getDerived({
+			...base,
+			customModifiers: [
+				{id: "1", target: "prof:skill", value: "stealth"},
+				{id: "2", target: "prof:tool", value: "Thieves' Tools"},
+				{id: "3", target: "resist", value: "fire"},
+				{id: "4", target: "sense", value: "Darkvision 60 ft."},
+				{id: "5", target: "prof:save", value: "wis"},
+			],
+		});
+		expect(d.skills.stealth.profLevel).toBe(1);
+		expect(d.proficiencies.tools.map(it => it.value)).toContain("thieves' tools");
+		expect(d.defenses.resist).toContain("fire");
+		expect(d.senses).toContain("Darkvision 60 ft.");
+		expect(d.saves.wis.isProf).toBe(true);
+	});
+
+	it("Should add homebrew features, with limited uses", () => {
+		const d = getDerived({...base, customFeatures: [{id: "x", name: "Raven's Blessing", text: "Reroll a save.", uses: 2, recharge: CharSheetResources.RECHARGE_SHORT}]});
+		expect(d.features.find(it => it.customId === "x").name).toBe("Raven's Blessing");
+		expect(d.resources.find(it => it.id === "custom:x")).toMatchObject({max: 2, recharge: CharSheetResources.RECHARGE_SHORT});
+	});
+
+	it("Should work out homebrew attacks", () => {
+		const d = getDerived({
+			...base,
+			customAttacks: [{id: "a", name: "Claws", ability: "finesse", isProficient: true, attackBonus: 1, damage: "1d6", isAddAbilityToDamage: true, damageType: "slashing"}],
+		});
+		const atk = d.attacks.find(it => it.customId === "a");
+		// Strength 15 (+2) vs. Dexterity 14 (+2): +2, proficiency +2, bonus +1
+		expect(atk.attackBonus).toBe(5);
+		expect(atk.damage).toBe("1d6+2");
+	});
+
+	it("Should weigh homebrew items, and list homebrew spells", () => {
+		const d = getDerived({
+			...base,
+			items: [{id: "i", isCustom: true, name: "Anvil", quantity: 2, weight: 50, valueGp: 20}],
+			spells: [{id: "s", isCustom: true, name: "Arcane Lance", level: 2, notes: "Pew"}],
+		});
+		expect(d.inventory.weightItems).toBe(100);
+		expect(d.spells.find(it => it.id === "s")).toMatchObject({name: "Arcane Lance", level: 2, isCustom: true});
+	});
+
+	it("Should describe modifiers", () => {
+		expect(CharSheetHomebrew.getModifierDescription({target: "ac", value: 1})).toBe("+1 Armor Class");
+		expect(CharSheetHomebrew.getModifierDescription({target: "resist", value: "fire"})).toBe("Damage resistance: Fire");
+	});
+});
+
+describe("Level up", () => {
+	it("Should list what a new level gives", () => {
+		const cur = getDerived({classes: [{id: "b", name: "Barbarian", source: "PHB", level: 3}]});
+		const nxt = getDerived({classes: [{id: "b", name: "Barbarian", source: "PHB", level: 4}]});
+		const changes = CharSheetCalc.getLevelUpChanges({cur, nxt});
+
+		expect(changes.find(it => it.type === "hp").text).toMatch(/Hit point maximum \d+ \u2192 \d+ \(\+8\)/);
+		expect(changes.some(it => it.type === "choice" && /Ability Score Improvement/.test(it.text))).toBe(true);
+	});
+
+	it("Should list new and improved limited-use features", () => {
+		const cur = getDerived({classes: [{id: "b", name: "Barbarian", source: "PHB", level: 2}]});
+		const nxt = getDerived({classes: [{id: "b", name: "Barbarian", source: "PHB", level: 3}]});
+		const changes = CharSheetCalc.getLevelUpChanges({cur, nxt});
+		expect(changes.find(it => it.type === "resource").text).toBe("Rage 2 \u2192 3");
+	});
+});

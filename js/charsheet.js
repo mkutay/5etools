@@ -135,6 +135,8 @@ class CharSheetPage {
 			});
 		menu.on("open", () => btnManage.vee.attr("aria-expanded", "true"));
 		menu.on("close", () => btnManage.vee.attr("aria-expanded", "false"));
+		const btnHomebrew = veT`<button class="ve-btn ve-btn-xs ve-btn-default" title="Load homebrew files (races, classes, items, ...) to use on the sheet, as on the rest of the site"><span aria-hidden="true" class="glyphicon glyphicon-cloud-download"></span><span class="ve-mobile-xs__hidden"> Homebrew</span></button>`
+			.vee.onn("click", () => this._pDoManageBrew());
 		const btnPrint = veT`<button class="ve-btn ve-btn-xs ve-btn-default" title="Print or save as PDF" aria-label="Print or save as PDF"><span aria-hidden="true" class="glyphicon glyphicon-print"></span><span class="ve-mobile-xs__hidden"> Print</span></button>`
 			.vee.onn("click", () => window.print());
 
@@ -142,8 +144,16 @@ class CharSheetPage {
 			${this._selCharacter}
 			<div class="ve-btn-group">${btnNew}${btnManage}</div>
 			<span class="ve-ml-auto ve-small ve-muted ve-mobile-sm__hidden">Autosaves in this browser</span>
+			${btnHomebrew}
 			${btnPrint}
 		</div>`;
+	}
+
+	/** Open the site's homebrew manager. Adding or removing homebrew reloads the page, so save first. */
+	async _pDoManageBrew () {
+		await this._pDoSave();
+		const {ManageBrewUi} = await import("./utils-brew/utils-brew-ui-manage.js");
+		await ManageBrewUi.pDoManageBrew({brewUtil: BrewUtil2});
 	}
 
 	async _pDoNew () {
