@@ -187,7 +187,38 @@ class InitiativeTrackerComponent extends BaseComponent {
 		</div>`;
 	}
 
+	async _pAddSavedCharacters () {
+		if (this._state.isLocked) return;
+		const {CharSheetInitiative} = await import("../../../charsheet/charsheet-initiative.js");
+		const {isInvertWoundDirection, isRollInit} = this._state;
+		const players = await CharSheetInitiative.pSelect({isInvertWoundDirection, isRollInit});
+		if (!players.length || this._state.isLocked) return;
+		const rows = [];
+		for (const {name, hpCurrent, hpMax, initiativeModifier, advantage, stats} of players) {
+			const initiative = isRollInit ? await this._roller.pGetRollInitiative({name, initiativeModifier, advantage}) : null;
+			const row = await this._rowStateBuilderActive.pGetNewRowState({name, hpCurrent, hpMax, initiative, isPlayerVisible: true});
+			for (const cell of row.entity.rowStatColData) {
+				const col = this._state.statsCols.find(it => it.id === cell.id);
+				if (Object.hasOwn(stats, col?.populateWith) && stats[col.populateWith] != null) cell.entity.value = stats[col.populateWith];
+			}
+			rows.push(row);
+		}
+		if (!this._state.isLocked) this._state.rows = [...this._state.rows, ...rows];
+	}
+
 	_render_getWrpFooter ({wrpTracker, doUpdateExternalStates}) {
+		const btnSaved = veT`<button class="ve-btn ve-btn-primary ve-btn-xs dm-init-lockable" title="Add Saved Characters" aria-label="Add Saved Characters"><span class="glyphicon glyphicon-user" aria-hidden="true"></span></button>`
+			.vee.onn("click", async () => {
+				btnSaved.disabled = true;
+				try {
+					await this._pAddSavedCharacters();
+				} catch (e) {
+					JqueryUtil.doToast({type: "danger", content: `Could not load the selected characters. ${VeCt.STR_SEE_CONSOLE}`});
+					setTimeout(() => { throw e; });
+				} finally {
+					btnSaved.disabled = this._state.isLocked;
+				}
+			});
 		const btnAdd = veT`<button class="ve-btn ve-btn-primary ve-btn-xs dm-init-lockable" title="Add Player"><span class="glyphicon glyphicon-plus"></span></button>`
 			.vee.onn("click", async () => {
 				if (this._state.isLocked) return;
@@ -414,6 +445,7 @@ class InitiativeTrackerComponent extends BaseComponent {
 			<div class="ve-flex">
 				<div class="ve-btn-group ve-flex">
 					${btnAdd}
+					${btnSaved}
 					${btnAddMonster}
 				</div>
 				<div class="ve-btn-group">${btnSetPrevActive}${btnSetNextActive}</div>

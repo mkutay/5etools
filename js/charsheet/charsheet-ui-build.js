@@ -4,6 +4,7 @@ import {CharSheetChoiceUtil} from "./charsheet-choices.js";
 import {CharSheetUiUtil} from "./charsheet-ui-util.js";
 import {CharSheetUiModals} from "./charsheet-ui-modals.js";
 import {CharSheetHomebrew} from "./charsheet-homebrew.js";
+import {CharSheetPrerequisites} from "./charsheet-prerequisites.js";
 
 /**
  * The "Build" page: sources, race, class(es), background, ability scores, feats, and every choice those grant.
@@ -378,6 +379,11 @@ export class CharSheetUiBuild {
 			const feats = this._derived.feats || [];
 			feats.forEach(({name, source, keyBase, sourceLabel}) => {
 				const idCustom = keyBase.startsWith("custom:") ? keyBase.split("|")[0].slice("custom:".length) : null;
+				const feat = this._data.getFeat({name, source});
+				const btnCheck = feat?.prerequisite?.length
+					? veT`<button class="ve-btn ve-btn-xs ve-btn-default ve-ml-2" title="Check ${name.qq()} prerequisites">Check</button>`
+						.vee.onn("click", () => this._showPrerequisites({feat, keyBase}))
+					: null;
 				const btnRemove = idCustom
 					? CharSheetUiUtil.getBtnRemove(`Remove ${name} feat`)
 						.vee.onn("click", () => this._parent.removeFeatCustom(idCustom))
@@ -385,6 +391,7 @@ export class CharSheetUiBuild {
 				wrpList.vee.appends(veT`<div class="ve-flex-v-center ve-charsheet__list-row">
 					<span>${CharSheetUiUtil.getEntityLinkHtml({tag: "feat", name, source})}</span>
 					<span class="ve-muted ve-small ve-ml-2">${idCustom ? "" : sourceLabel.qq()}</span>
+					${btnCheck}
 					${btnRemove}
 				</div>`);
 			});
@@ -400,6 +407,23 @@ export class CharSheetUiBuild {
 			group: this.constructor._GROUP_FEATS,
 			body: veT`<div>${wrpList}${btnAdd}</div>`,
 		});
+	}
+
+	_showPrerequisites ({feat, keyBase}) {
+		// A feat which grants spellcasting or an ability bonus cannot qualify itself.
+		const state = {...this._state, wildShape: null};
+		const derived = CharSheetCalc.getDerived({state, data: this._data, ignoredFeatKey: keyBase});
+		const result = CharSheetPrerequisites.getResult({feat, state, derived});
+		const {eleModalInner} = UiUtil.getShowModal({
+			title: `${feat.name} — ${CharSheetPrerequisites.getLabel(result)}`,
+			isMinHeight0: true,
+			isMaxWidth640p: true,
+			zIndex: Renderer.hover.MIN_Z_INDEX - 1,
+		});
+		eleModalInner.vee.appends(veT`<div>
+			${Renderer.utils.prerequisite.getHtml(feat.prerequisite)}
+			<div class="ve-small ve-muted ve-mt-2">Checked using your normal form, excluding bonuses from this feat.</div>
+		</div>`);
 	}
 
 	// endregion
@@ -746,7 +770,7 @@ export class CharSheetUiBuild {
 				});
 				if (!selected) return;
 				const uid = `${selected.name}|${selected.values.sourceJson}`.toLowerCase();
-				if (uid !== uidCur) fnSet(uid);
+				if (uid !== uidCur && await this._parent.pConfirmFeat(this._data.getFeat(uid))) fnSet(uid);
 			},
 		});
 		return veT`<div class="ve-flex-v-center ve-charsheet__list-row">

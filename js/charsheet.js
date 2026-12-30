@@ -1,6 +1,7 @@
 import {CharSheetConsts} from "./charsheet/charsheet-consts.js";
 import {CharSheetData} from "./charsheet/charsheet-data.js";
 import {CharSheetUi} from "./charsheet/charsheet-ui.js";
+import {CharSheetStore} from "./charsheet/charsheet-store.js";
 
 /**
  * The character sheet page. Handles the list of saved characters (stored in the browser), switching between them,
@@ -14,6 +15,8 @@ class CharSheetPage {
 		this._characters = []; // `[{id, state}]`
 		this._activeId = null;
 		this._pendingSave = null;
+		this._lastRead = [];
+		this._isRefreshing = false;
 
 		this._selCharacter = null;
 	}
@@ -35,9 +38,14 @@ class CharSheetPage {
 
 		const pSaveThrottled = MiscUtil.throttle(this._pDoSave.bind(this), 250);
 		this._ui.addHookAll("state", () => {
+			if (this._isRefreshing) return;
 			this._doSyncActiveCharacter();
 			pSaveThrottled();
 		});
+		if (globalThis.BroadcastChannel) {
+			this._channel = new BroadcastChannel(CharSheetStore.CHANNEL);
+			this._channel.onmessage = () => this._pReconcileCharacters({isSave: false});
+		}
 
 		const wrp = veEs(`#charsheet-main`);
 		wrp.vee.empty();
@@ -80,36 +88,48 @@ class CharSheetPage {
 	// region Storage
 
 	async _pLoadCharacters () {
-		const characters = await StorageUtil.pGetForPage(CharSheetConsts.STORAGE_KEY_CHARACTERS);
-		this._characters = (characters || []).filter(it => it?.id && it.state);
-		const pending = StorageUtil.syncGetForPage(CharSheetConsts.STORAGE_KEY_PENDING_CHARACTER);
-		if (pending?.id && pending.state) {
-			const ix = this._characters.findIndex(it => it.id === pending.id);
-			if (~ix) this._characters[ix] = pending;
-			else this._characters.push(pending);
-			this._activeId = pending.id;
-			await this._pPersistCharacters();
-			StorageUtil.syncRemove(StorageUtil.getPageKey(CharSheetConsts.STORAGE_KEY_PENDING_CHARACTER));
-			return;
-		}
+		const roster = await CharSheetStore.pWithLock(async () => {
+			const loaded = await CharSheetStore.pGetRoster();
+			if (loaded.pending) await CharSheetStore.pWrite(loaded);
+			return loaded;
+		});
+		this._characters = roster.characters;
+		this._lastRead = MiscUtil.copyFast(this._characters);
 		if (!this._characters.length) this._characters.push(this._getNewCharacter());
-
-		const activeId = await StorageUtil.pGetForPage(CharSheetConsts.STORAGE_KEY_ACTIVE_ID);
-		this._activeId = this._characters.some(it => it.id === activeId) ? activeId : this._characters[0].id;
+		this._activeId = this._characters.some(it => it.id === roster.activeId) ? roster.activeId : this._characters[0].id;
 	}
 
 	async _pDoSave () {
 		this._doSyncActiveCharacter();
-		const save = this._pendingSave = this._pPersistCharacters();
-		await save;
-		if (this._pendingSave === save) this._pendingSave = null;
+		const save = this._pendingSave = this._pReconcileCharacters({isSave: true});
+		try {
+			await save;
+		} finally {
+			if (this._pendingSave === save) this._pendingSave = null;
+		}
 	}
 
-	async _pPersistCharacters () {
-		await Promise.all([
-			StorageUtil.pSetForPage(CharSheetConsts.STORAGE_KEY_CHARACTERS, this._characters),
-			StorageUtil.pSetForPage(CharSheetConsts.STORAGE_KEY_ACTIVE_ID, this._activeId),
-		]);
+	async _pReconcileCharacters ({isSave}) {
+		await CharSheetStore.pWithLock(async () => {
+			const {characters: stored, pending} = await CharSheetStore.pGetRoster();
+			const prev = this._getActiveCharacter();
+			this._characters = CharSheetStore.merge({before: this._lastRead, local: this._characters, stored});
+			if (!this._characters.length) this._characters.push(this._getNewCharacter());
+			if (!this._getActiveCharacter()) this._activeId = this._characters[0].id;
+			const active = this._getActiveCharacter();
+			if (!CollectionUtil.deepEquals(prev, active)) {
+				this._isRefreshing = true;
+				try {
+					this._ui.setStateFrom(active, true);
+				} finally {
+					this._isRefreshing = false;
+				}
+			}
+			this._doUpdateCharacterSelect();
+			const snapshot = MiscUtil.copyFast(isSave ? this._characters : stored);
+			if (isSave) await CharSheetStore.pWrite({characters: snapshot, activeId: this._activeId, pending});
+			this._lastRead = snapshot;
+		});
 	}
 
 	_getNewCharacter () {
@@ -140,16 +160,10 @@ class CharSheetPage {
 
 	// region Toolbar
 
-	static _getCharacterDisplayName (character, ix) {
-		const name = character.state?.name?.trim() || `Unnamed ${ix + 1}`;
-		const classes = (character.state?.classes || []).map(it => `${it.name} ${it.level}`).join("/");
-		return classes ? `${name} (${classes})` : name;
-	}
-
 	_doUpdateCharacterSelect () {
 		if (!this._selCharacter) return;
 		const html = this._characters
-			.map((it, ix) => `<option value="${it.id.qq()}">${this.constructor._getCharacterDisplayName(it, ix).qq()}</option>`)
+			.map((it, ix) => `<option value="${it.id.qq()}">${CharSheetStore.getLabel(it, ix).qq()}</option>`)
 			.join("");
 		if (this._selCharacter.innerHTML !== html) this._selCharacter.innerHTML = html;
 		this._selCharacter.value = this._activeId;

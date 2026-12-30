@@ -1,5 +1,7 @@
 import {CharSheetConsts} from "./charsheet-consts.js";
 import {CharSheetCalc} from "./charsheet-calc.js";
+import {CharSheetPrerequisites} from "./charsheet-prerequisites.js";
+import {CharSheetCreatures} from "./charsheet-creatures.js";
 import {CharSheetCombat} from "./charsheet-combat.js";
 import {CharSheetUiCombat} from "./charsheet-ui-combat.js";
 import {CharSheetUiUtil} from "./charsheet-ui-util.js";
@@ -101,6 +103,8 @@ export class CharSheetUi extends BaseComponent {
 			exhaustion: 0,
 			concentration: null,
 			activeEffects: [],
+			creatures: [],
+			wildShape: null,
 
 			sources: [...CharSheetConsts.SOURCES_DEFAULT],
 
@@ -213,6 +217,7 @@ export class CharSheetUi extends BaseComponent {
 		if (![state.race, state.background].every(it => it == null || isRef(it))) return null;
 		if (!state.pinnedActions.every(it => isString(it) && it) || new Set(state.pinnedActions).size !== state.pinnedActions.length) return null;
 		if (!CharSheetCombat.isValidState(state)) return null;
+		if (!CharSheetCreatures.isValidState(state)) return null;
 		if (!state.sources.every(isString) || !state.abilityRolls.every(Number.isInteger)) return null;
 		if (state.abilityRolls.length && state.abilityRolls.length !== Parser.ABIL_ABVS.length) return null;
 		const {formula, rules, rollOrder, manual, pointbuy, array} = state.abilityGenerator;
@@ -680,11 +685,17 @@ export class CharSheetUi extends BaseComponent {
 
 	// region Feats
 
+	async pConfirmFeat (feat) {
+		if (!feat) return false;
+		const derived = this._state.wildShape ? CharSheetCalc.getDerived({state: {...this._state, wildShape: null}, data: this._data}) : this._derived;
+		return CharSheetPrerequisites.pConfirm({feat, state: this._state, derived});
+	}
+
 	async pAddFeat () {
 		const [selected] = await this._data.pGetModalSelection({modalFilter: this._data.getModalFilterFeats({sources: this._state.sources})});
 		if (!selected) return;
 		const feat = this._data.getFeat({name: selected.name, source: selected.values.sourceJson});
-		if (!feat) return;
+		if (!await this.pConfirmFeat(feat)) return;
 		this._state.featsCustom = [...this._state.featsCustom, {id: CryptUtil.uid(), ...CharSheetUiUtil.getEntityRef(feat)}];
 	}
 
@@ -832,9 +843,38 @@ export class CharSheetUi extends BaseComponent {
 
 	// region Hit points and rests
 
+	doWildShape (id, {isSpend = true} = {}) {
+		const patch = CharSheetCreatures.getTransformation({id, state: this._state, derived: this._derived, isSpend});
+		if (!patch) return false;
+		this._proxyAssignSimple("state", patch);
+		return true;
+	}
+
+	revertWildShape () { this._state.wildShape = null; }
+
+	/** Form HP is independent of character HP. Resolve one concentration save for the entire hit. */
+	_applyFormDamage ({amount, absorbed}) {
+		const remaining = this._derived.hp.current - (amount - absorbed);
+		const patch = {hpTemp: this._state.hpTemp - absorbed};
+		let hpAfter = remaining;
+		if (remaining > 0) patch.wildShape = {...this._state.wildShape, hpCurrent: remaining};
+		else {
+			patch.wildShape = null;
+			const original = CharSheetCalc.getDerived({state: {...this._state, wildShape: null}, data: this._data});
+			hpAfter = Math.max(0, original.hp.current + remaining);
+			if (remaining < 0) patch.hpCurrent = hpAfter;
+		}
+		this._proxyAssignSimple("state", {...patch, ...CharSheetCombat.getDamagePatch(this._state, amount, hpAfter)});
+	}
+
 	setHpCurrent (hp) {
 		const {current, max} = this._derived.hp;
 		const nxt = Math.max(0, Math.min(max, hp));
+		if (this._state.wildShape) {
+			if (nxt < current) return this._applyFormDamage({amount: current - nxt, absorbed: 0});
+			this._state.wildShape = {...this._state.wildShape, hpCurrent: nxt};
+			return;
+		}
 		this._proxyAssignSimple("state", {
 			hpCurrent: nxt >= max ? null : nxt,
 			...(nxt < current ? CharSheetCombat.getDamagePatch(this._state, current - nxt, nxt) : {}),
@@ -847,6 +887,7 @@ export class CharSheetUi extends BaseComponent {
 		if (!Number.isFinite(amount) || amount <= 0) return;
 		const temp = this._state.hpTemp || 0;
 		const absorbed = Math.min(temp, amount);
+		if (this._state.wildShape) return this._applyFormDamage({amount, absorbed});
 		const hpAfter = Math.max(0, this._derived.hp.current - (amount - absorbed));
 		this._proxyAssignSimple("state", {
 			...CharSheetCombat.getDamagePatch(this._state, amount, hpAfter),
@@ -968,6 +1009,7 @@ export class CharSheetUi extends BaseComponent {
 			hpCurrent: null,
 			hpTemp: 0,
 			hitDiceSpent,
+			wildShape: null,
 			...this.combat.getRestPatch({isLong: true}),
 			spellSlotsSpent: {},
 			pactSlotsSpent: 0,

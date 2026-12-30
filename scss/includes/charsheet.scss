@@ -811,6 +811,25 @@
 		}
 		// endregion
 
+		&creature {
+			display: flex;
+			align-items: center;
+			flex-wrap: wrap;
+			gap: 4px 6px;
+			padding: 4px 0;
+			overflow-wrap: anywhere;
+			border-bottom: 1px solid var(--charsheet-line);
+
+			> div:first-child {
+				flex: 1 1 80px;
+			}
+		}
+
+		&creature-hp {
+			width: 38px;
+			text-align: center;
+		}
+
 		// region Sheet: combat
 		&combat-row {
 			display: flex;
@@ -2076,6 +2095,8 @@
 				&fold,
 				&identity .ve-btn,
 				&status .ve-btn,
+				&creature .ve-btn,
+				&concentration .ve-btn,
 				&spell-row .ve-btn,
 				&pins .ve-btn,
 				&pin-rows > div {

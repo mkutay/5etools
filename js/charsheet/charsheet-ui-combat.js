@@ -112,7 +112,11 @@ export class CharSheetUiCombat extends BaseComponent {
 		if (CharSheetCombat.isIncapacitated(conditions) || exhaustion === 6) Object.assign(patch, CharSheetCombat.getEndConcentrationPatch(this._char));
 		if (conditions.includes("unconscious")) patch.activeEffects = this._char.activeEffects.filter(it => !it.isLinked && it.type !== "rage");
 		// Restoring the HP maximum does not heal damage or restore HP lost to the reduced maximum.
-		if (exhaustion < 4 && this._char.exhaustion >= 4) patch.hpCurrent = this._derived.hp.current;
+		if (exhaustion < 4 && this._char.exhaustion >= 4) {
+			if (this._char.wildShape) patch.wildShape = {...this._char.wildShape, hpCurrent: this._derived.hp.current};
+			else patch.hpCurrent = this._derived.hp.current;
+		}
+		if (conditions.includes("unconscious") || exhaustion === 6) patch.wildShape = null;
 		this._apply(patch);
 	}
 

@@ -1,190 +1,20 @@
 import {ModalFilterClasses} from "../filter-classes-raw.js";
+import {CharSheetDataBase} from "./charsheet-data-base.js";
 
-/**
- * Loads (and indexes) all the content a character sheet can reference, using the same loaders as the rest of the
- *   site. Prerelease content, homebrew, and the content blocklist are all respected.
- *
- * Lookups (`getRace`, `getSpell`, ...) work for any loaded content, so a saved character keeps working even if
- *   a source is later disabled for it. The pickers (`getModalFilter*`) only offer content from the sources enabled
- *   for the character.
- */
-export class CharSheetData {
-	constructor () {
-		this._races = [];
-		this._backgrounds = [];
-		this._feats = [];
-		this._optionalFeatures = [];
-		this._classes = [];
-		this._spells = [];
-		this._items = [];
-		this._itemGroups = [];
-
-		this._lookups = {};
-
-		this._modalFilterCache = {};
-	}
-
-	/* -------------------------------------------- */
-
-	async pInit () {
-		const [races, backgrounds, feats, optionalFeatures, classes, spells, items] = await Promise.all([
-			this._pLoadGeneric({page: UrlUtil.PG_RACES, category: "race"}),
-			this._pLoadGeneric({page: UrlUtil.PG_BACKGROUNDS, category: "background"}),
-			this._pLoadGeneric({page: UrlUtil.PG_FEATS, category: "feat"}),
-			this._pLoadGeneric({page: UrlUtil.PG_OPT_FEATURES, category: "optionalfeature"}),
-			this._pLoadClasses(),
-			this._pLoadSpells(),
-			this._pLoadItems(),
-		]);
-
-		this._races = races;
-		this._backgrounds = backgrounds;
-		this._feats = feats;
-		this._optionalFeatures = optionalFeatures;
-		this._classes = classes;
-		this._spells = spells;
-		this._items = items;
-
-		this._lookups = {
-			race: this._getLookup(races),
-			background: this._getLookup(backgrounds),
-			feat: this._getLookup(feats),
-			optionalfeature: this._getLookup(optionalFeatures),
-			class: this._getLookup(classes),
-			spell: this._getLookup(spells),
-			item: this._getLookup([...items, ...(this._itemGroups || [])]),
-		};
-	}
-
-	async _pLoadGeneric ({page, category}) {
-		const all = [
-			...(await DataLoader.pCacheAndGetAllSite(page)),
-			...(await DataLoader.pCacheAndGetAllPrerelease(page)),
-			...(await DataLoader.pCacheAndGetAllBrew(page)),
-		];
-		return all.filter(ent => !this._isExcluded({ent, page, category}));
-	}
-
-	_isExcluded ({ent, page, category}) {
-		const hash = UrlUtil.URL_TO_HASH_BUILDER[page](ent);
-		return ExcludeUtil.isExcluded(hash, category, ent.source, {isNoCount: true});
-	}
-
-	async _pLoadClasses () {
-		const [classesSite, subclassesSite, prerelease, brew] = await Promise.all([
-			DataLoader.pCacheAndGetAllSite("class"),
-			DataLoader.pCacheAndGetAllSite("subclass"),
-			DataUtil.class.loadPrerelease(),
-			DataUtil.class.loadBrew(),
-		]);
-
-		const classes = [...classesSite, ...(prerelease.class || []), ...(brew.class || [])]
-			.filter(cls => !this._isExcluded({ent: cls, page: UrlUtil.PG_CLASSES, category: "class"}))
-			.map(cls => ({...cls, subclasses: []}));
-
-		[...subclassesSite, ...(prerelease.subclass || []), ...(brew.subclass || [])]
-			.forEach(sc => {
-				const cls = classes.find(it => it.name.toLowerCase() === (sc.className || "").toLowerCase() && it.source.toLowerCase() === (sc.classSource || Parser.SRC_PHB).toLowerCase());
-				if (!cls) return;
-				const hash = UrlUtil.URL_TO_HASH_BUILDER["subclass"](sc);
-				if (ExcludeUtil.isExcluded(hash, "subclass", sc.source, {isNoCount: true})) return;
-				cls.subclasses.push(sc);
-			});
-
-		return classes;
-	}
-
-	async _pLoadSpells () {
-		if (typeof PrereleaseUtil !== "undefined") Renderer.spell.populatePrereleaseLookup(await PrereleaseUtil.pGetBrewProcessed());
-		if (typeof BrewUtil2 !== "undefined") Renderer.spell.populateBrewLookup(await BrewUtil2.pGetBrewProcessed());
-
-		const all = [
-			...(await DataLoader.pCacheAndGetAllSite(UrlUtil.PG_SPELLS)),
-			...((await PrereleaseUtil.pGetBrewProcessed()).spell || []),
-			...((await BrewUtil2.pGetBrewProcessed()).spell || []),
-		];
-		return all.filter(ent => !this._isExcluded({ent, page: UrlUtil.PG_SPELLS, category: "spell"}));
-	}
-
-	async _pLoadItems () {
-		await Renderer.item.pPopulatePropertyAndTypeReference();
-		const all = [
-			...(await Renderer.item.pBuildList()),
-			...(await Renderer.item.pGetItemsFromPrerelease()),
-			...(await Renderer.item.pGetItemsFromBrew()),
-		];
-		const allowed = all.filter(ent => !ent.inherits && !this._isExcluded({ent, page: UrlUtil.PG_ITEMS, category: ent._isItemGroup ? "itemGroup" : "item"}));
-		// Groups (e.g. "Holy Symbol": an amulet, emblem, or reliquary) are kept for lookups, as starting equipment
-		//   refers to them; they are not items which can be carried.
-		this._itemGroups = allowed.filter(ent => ent._isItemGroup);
-		// Generic variants (e.g. "+1 Weapon") are templates rather than items which can be carried
-		return allowed.filter(ent => !ent._isItemGroup);
-	}
-
-	/* -------------------------------------------- */
-
-	// region Lookups
-
-	static _getKey (name, source) { return `${name}|${source}`.toLowerCase(); }
-
-	_getLookup (ents) {
-		const out = {};
-		ents.forEach(ent => out[this.constructor._getKey(ent.name, ent.source)] ||= ent);
-		return out;
-	}
-
-	_getRef ({prop, tag, refOrUid}) {
-		if (refOrUid == null) return null;
-		if (typeof refOrUid === "string") return DataUtil.proxy.unpackUid(prop, refOrUid, tag, {isLower: true});
-		return refOrUid;
-	}
-
-	_get ({lookupProp, prop = lookupProp, tag = prop, refOrUid}) {
-		const ref = this._getRef({prop, tag, refOrUid});
-		if (!ref?.name || !ref?.source) return null;
-		return this._lookups[lookupProp]?.[this.constructor._getKey(ref.name, ref.source)] || null;
-	}
-
-	getRace (ref) { return this._get({lookupProp: "race", refOrUid: ref}); }
-	getBackground (ref) { return this._get({lookupProp: "background", refOrUid: ref}); }
-	getFeat (refOrUid) { return this._get({lookupProp: "feat", refOrUid}); }
-	getOptionalFeature (refOrUid) { return this._get({lookupProp: "optionalfeature", tag: "optfeature", refOrUid}); }
-	getClass (ref) { return this._get({lookupProp: "class", refOrUid: ref}); }
-	getSpell (refOrUid) { return this._get({lookupProp: "spell", refOrUid}); }
-	getItem (ref) { return this._get({lookupProp: "item", refOrUid: ref}); }
-
-	/** All loaded items, e.g. to list the choices for "any martial weapon". */
-	getAllItems () { return this._items; }
-
-	getSubclass (cls, ref) {
-		if (!cls || !ref) return null;
-		const name = (ref.shortName || ref.name || "").toLowerCase();
-		const source = (ref.source || "").toLowerCase();
-		return cls.subclasses.find(sc => sc.source.toLowerCase() === source && ((sc.shortName || sc.name).toLowerCase() === name || sc.name.toLowerCase() === name)) || null;
-	}
-
-	/** All sources which have character-relevant content, for the per-character source selection. */
-	getAvailableSources () {
-		const sources = new Set();
-		[
-			this._races,
-			this._backgrounds,
-			this._feats,
-			this._classes,
-			this._classes.map(it => it.subclasses).flat(),
-			this._spells,
-			this._optionalFeatures,
-		]
-			.forEach(arr => arr.forEach(ent => sources.add(ent.source)));
-		return [...sources]
-			.sort((a, b) => SortUtil.ascSortLower(Parser.sourceJsonToFull(a), Parser.sourceJsonToFull(b)));
-	}
-
-	// endregion
-
-	/* -------------------------------------------- */
+/** Picker dependencies are only available on the character sheet page. */
+export class CharSheetData extends CharSheetDataBase {
+	_modalFilterCache = {};
 
 	// region Pickers
+
+	async pGetModalFilterCreatures () {
+		if (!this._modalFilterCache.creatures) {
+			await import("../filter-bestiary.js");
+			const allData = await this._pLoadGeneric({page: UrlUtil.PG_BESTIARY, category: "monster"});
+			this._modalFilterCache.creatures = new ModalFilterBestiary({namespace: "charsheet.creatures", isRadio: true, allData});
+		}
+		return this._modalFilterCache.creatures;
+	}
 
 	static _isSourceAllowed (sources, source) {
 		if (!sources?.length) return true;

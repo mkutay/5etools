@@ -83,6 +83,40 @@ Store conditions, exhaustion, effects, the concentration spell with pending save
 
 Let the player send a spell or item from its reference page to a chosen character, check feat prerequisites, and load saved characters into the DM Screen initiative tracker. Use the bestiary for companions, familiars and Wild Shape. Transformations must preserve the original character and offer a way to revert.
 
+### Reference pages
+
+Use the person icon beside the existing stat block controls. The picker lists saved characters in this browser and starts with the active character. Choosing another recipient leaves the open sheet on its current character.
+
+| Page | What happens on confirmation |
+| --- | --- |
+| Spells | Add a spellbook entry. Choose the class when several classes can cast. Keep the existing preparation rules and skip duplicate learned spells. |
+| Items | Add one to the existing stack or create an unequipped, unattuned item. Pick a specific variant when the page describes a group or template. |
+| Feats | Review prerequisites before adding an extra feat. Preserve ability score improvement choices. |
+| Bestiary | Save the original creature as a companion, familiar or Wild Shape form. Scaling applied in the bestiary stays on that page. |
+
+The Build tab checks feat prerequisites when choosing a feat and offers **Check** on existing feats. Rechecking uses the character's normal form and excludes the feat's own benefits. The checker evaluates alternatives, ability thresholds, levels, classes, races, backgrounds, spellcasting, proficiencies and prior feats. The player decides campaign restrictions, variants and unfamiliar requirements. **Add Anyway** supports table rulings.
+
+### Creatures and Wild Shape
+
+On Character, **+ Creature** opens a searchable bestiary. **View** shows the stat block with rollable actions. A familiar or companion has its own HP field. Forms keep a small snapshot of the creature's combat stats so a saved transformation can resume after a reload.
+
+**Transform** previews HP, AC, common druid level and movement restrictions, and the cost when Wild Shape uses are available. The player confirms the form and can track its cost manually. While transformed, use the creature's physical scores, movement, AC and HP. Keep the character's mental scores, compare skill and save bonuses, and access the creature's actions above the combat boxes. Assume equipment merges into the form. Adjudicate special traits, form eligibility, alternate equipment choices and duration at the table.
+
+**Revert** restores the normal sheet. Damage consumes temporary HP first, then form HP. At zero form HP, revert and carry any excess damage to the character. A single hit prompts at most one concentration save. Unconsciousness and a long rest also end the form.
+
+### DM Screen and storage
+
+In the initiative tracker, **Add Saved Characters** appends the selected players. Copy current and maximum HP and fill matching configured stat columns. Respect the tracker's wound direction and initiative roll setting. An active form contributes its current stats. Tracker edits stay in the encounter. The tracker receives no character notes, backstory or save IDs.
+
+Reference pages and the tracker use the existing browser-local character list. Reference writes read the latest saved version and notify open sheet tabs. The sheet merges unrelated edits and newly received entries when saving. Use browser locks where available. Avoid editing the same field simultaneously in multiple tabs.
+
+### Acceptance checks
+
+1. Keep a sheet open and send a spell to the active character and an item to a second character. Edit HP, switch and reload. Check that both transfers survive. Repeat an item, cancel another transfer and try adding a duplicate spell.
+2. Check an unmet ability requirement. Cancel, then override it and recheck on Build. Test a feat with alternative requirements and one that depends on a campaign ruling.
+3. Give a familiar its own HP. Transform into a wolf, open its actions, take damage, reload and revert. Repeat with excess damage and confirm that the original scores, gear, HP and resource counts are correct.
+4. Import two saved characters into the tracker. Change a player's HP there and reload the character sheet. Verify its HP is unchanged.
+
 ## Further work
 
 | Area | Direction |

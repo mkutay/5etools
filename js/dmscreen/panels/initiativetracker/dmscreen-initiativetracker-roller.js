@@ -3,11 +3,12 @@ export class InitiativeTrackerRoller {
 		return `Initiative Tracker${name ? ` \u2014 ${name}` : ""}`;
 	}
 
-	async pGetRollInitiative ({mon, name, initiativeModifier}) {
+	async pGetRollInitiative ({mon, name, initiativeModifier, advantage = 0}) {
 		name ??= mon?.name;
 		initiativeModifier ??= mon ? Renderer.monster.getInitiativeBonusNumber({mon}) : 0;
 
-		return Renderer.dice.pRoll2(`1d20${UiUtil.intToBonus(initiativeModifier)}`, {
+		const dice = advantage > 0 ? "2d20dl1" : advantage < 0 ? "2d20dh1" : "1d20";
+		return Renderer.dice.pRoll2(`${dice}${UiUtil.intToBonus(initiativeModifier)}`, {
 			isUser: false,
 			name: this.constructor._getRollName(name ?? mon?.name),
 			label: "Initiative",

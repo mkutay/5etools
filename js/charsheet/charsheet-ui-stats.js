@@ -4,6 +4,7 @@ import {CharSheetUiModals} from "./charsheet-ui-modals.js";
 import {CharSheetHomebrew} from "./charsheet-homebrew.js";
 import {CharSheetResources} from "./charsheet-resources.js";
 import {CharSheetCombat} from "./charsheet-combat.js";
+import {CharSheetUiCreatures} from "./charsheet-ui-creatures.js";
 
 /**
  * The "Character" page; the first page of the printed character sheet.
@@ -13,6 +14,7 @@ export class CharSheetUiStats {
 	constructor ({parent, spells}) {
 		this._parent = parent;
 		this._spells = spells;
+		this._creatures = new CharSheetUiCreatures({parent});
 	}
 
 	get _state () { return this._parent._state; }
@@ -48,6 +50,7 @@ export class CharSheetUiStats {
 				<div class="ve-charsheet__col ve-charsheet__col--traits">
 					${this._render_pins()}
 					${this._render_personality()}
+					${this._creatures.render()}
 					${this._render_features()}
 				</div>
 			</div>
@@ -426,6 +429,7 @@ export class CharSheetUiStats {
 
 	_render_combat () {
 		return veT`<div class="ve-charsheet__box--gray ve-charsheet__combat">
+			${this._creatures.renderActive()}
 			<div class="ve-charsheet__combat-row">
 				${this._render_combat_ac()}
 				${this._render_combat_initiative()}
@@ -534,6 +538,7 @@ export class CharSheetUiStats {
 		const hk = () => {
 			wrp.vee.empty();
 			const {hitDice} = this._derived;
+			if (this._state.wildShape) return wrp.vee.appends(veT`<div class="ve-small ve-muted">See form stat block</div>`);
 			if (!hitDice.length) return wrp.vee.appends(veT`<div class="ve-muted ve-text-center">\u2014</div>`);
 			hitDice.forEach(({faces, total, remaining}) => {
 				const btnSpend = veT`<button class="ve-btn ve-btn-xxs ve-btn-default no-print" title="Spend a hit die: roll it, add your Constitution modifier, and regain that many hit points" ${remaining ? "" : "disabled"}>Spend</button>`
@@ -545,6 +550,7 @@ export class CharSheetUiStats {
 			});
 		};
 		this._addHookDerived("hitDice", hk);
+		this._parent._addHookBase("wildShape", hk);
 		hk();
 		return CharSheetUiUtil.getBox({label: "Hit Dice", body: wrp, clazz: "ve-charsheet__box--half"});
 	}
@@ -655,7 +661,7 @@ export class CharSheetUiStats {
 		const btnAddCustom = CharSheetUiUtil.getBtnIcon({icon: "glyphicon glyphicon-plus", title: "Add a homebrew attack", clazz: "ve-btn-default ve-btn-xxs", text: "Attack"})
 			.vee.onn("click", () => this._pEditCustomAttack(null));
 
-		return CharSheetUiUtil.getBox({
+		const box = CharSheetUiUtil.getBox({
 			label: "Attacks &amp; Spellcasting",
 			clazz: "ve-charsheet__attacks",
 			eleControls: btnAddCustom,
@@ -665,6 +671,10 @@ export class CharSheetUiStats {
 				${CharSheetUiUtil.getTextarea(this._parent, "notesAttacks", {placeholder: "Attack notes", clazz: "ve-charsheet__textarea--short"})}
 			</div>`,
 		});
+		const hkForm = () => box.vee.toggle(!this._state.wildShape);
+		this._parent._addHookBase("wildShape", hkForm);
+		hkForm();
+		return box;
 	}
 
 	// endregion

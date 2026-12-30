@@ -3,6 +3,7 @@ import {CharSheetChoiceUtil} from "./charsheet-choices.js";
 import {CharSheetHomebrew} from "./charsheet-homebrew.js";
 import {CharSheetResources} from "./charsheet-resources.js";
 import {CharSheetCombat} from "./charsheet-combat.js";
+import {CharSheetCreatures} from "./charsheet-creatures.js";
 
 /**
  * Computes everything on the sheet which can be derived from the character's state and the 5etools data.
@@ -13,8 +14,8 @@ import {CharSheetCombat} from "./charsheet-combat.js";
  * `data` is a `CharSheetData` (or anything with the same lookup methods; see the unit tests).
  */
 export class CharSheetCalc {
-	static getDerived ({state, data}) {
-		return new _CharSheetDerivedBuilder({state, data}).build();
+	static getDerived ({state, data, ignoredFeatKey = null}) {
+		return new _CharSheetDerivedBuilder({state, data, ignoredFeatKey}).build();
 	}
 
 	/* -------------------------------------------- */
@@ -220,9 +221,10 @@ export class CharSheetCalc {
 }
 
 class _CharSheetDerivedBuilder {
-	constructor ({state, data}) {
+	constructor ({state, data, ignoredFeatKey}) {
 		this._state = state;
 		this._data = data;
+		this._ignoredFeatKey = ignoredFeatKey;
 
 		this._choices = state.choices || {};
 
@@ -257,6 +259,8 @@ class _CharSheetDerivedBuilder {
 
 	build () {
 		this._buildEntities();
+		this._form = CharSheetCreatures.getForm(this._state);
+		if (this._form) this._itemMetasActive = [];
 		this._combat = new CharSheetCombat({
 			state: this._state,
 			armorType: CharSheetCalc.getItemTypeAbv(this._getArmorMeta().armor),
@@ -271,6 +275,12 @@ class _CharSheetDerivedBuilder {
 		this._buildHomebrew();
 
 		const abilities = this._getAbilities();
+		if (this._form) {
+			for (const ab of CharSheetCreatures.PHYSICAL) {
+				const total = this._form[ab];
+				abilities[ab] = {...abilities[ab], total, mod: CharSheetCalc.getAbilityMod(total), breakdown: [`Wild Shape (${this._form.name}) ${total}`]};
+			}
+		}
 		const abilityMods = Object.fromEntries(Parser.ABIL_ABVS.map(ab => [ab, abilities[ab].mod]));
 
 		const pb = Parser.levelToPb(this._totalLevel);
@@ -284,7 +294,7 @@ class _CharSheetDerivedBuilder {
 		const spellcastingBase = this._getSpellcasting(ctx);
 		const spells = this._getSpells({spellcasting: spellcastingBase});
 		const spellcasting = this._getSpellcastingWithCounts({spellcasting: spellcastingBase, spells});
-		const attacks = this._getAttacks({...ctx, spellcasting, spells});
+		const attacks = this._form ? [] : this._getAttacks({...ctx, spellcasting, spells});
 		const inventory = this._getInventory(ctx);
 		const initiative = this._getInitiative(ctx);
 		for (const ab of Parser.ABIL_ABVS) {
@@ -339,7 +349,9 @@ class _CharSheetDerivedBuilder {
 
 			attacks,
 			inventory,
-			castBlockReason: CharSheetCombat.getCastBlockReason({state: this._state, hp, inventory}),
+			castBlockReason: this._form && !this._hasFeature("beast spells")
+				? "Revert from Wild Shape before casting."
+				: CharSheetCombat.getCastBlockReason({state: this._state, hp, inventory}),
 		};
 	}
 
@@ -718,7 +730,9 @@ class _CharSheetDerivedBuilder {
 	_addFeat ({uid, keyBase, sourceLabel}) {
 		const feat = this._data.getFeat(uid);
 		if (!feat) return;
-		this._feats.push({uid, feat, keyBase: `${keyBase}|feat:${uid}`, sourceLabel});
+		const key = `${keyBase}|feat:${uid}`;
+		if (key === this._ignoredFeatKey) return;
+		this._feats.push({uid, feat, keyBase: key, sourceLabel});
 	}
 
 	_buildFeats () {
@@ -912,6 +926,10 @@ class _CharSheetDerivedBuilder {
 				breakdown.push(`Items ${UiUtil.intToBonus(itemBonus)}`);
 			}
 
+			if (this._form?.save[ab] > total) {
+				total = this._form.save[ab];
+				breakdown.splice(0, breakdown.length, `${this._form.name} save ${UiUtil.intToBonus(total)}`);
+			}
 			const homebrew = this._getModifierMeta(["save:all", `save:${ab}`]);
 			total += homebrew.total;
 			breakdown.push(...homebrew.breakdown);
@@ -960,6 +978,10 @@ class _CharSheetDerivedBuilder {
 				}
 			}
 
+			if (this._form?.skill[skill] > total) {
+				total = this._form.skill[skill];
+				breakdown.splice(0, breakdown.length, `${this._form.name} skill ${UiUtil.intToBonus(total)}`);
+			}
 			const homebrew = this._getModifierMeta(["skill:all", `skill:${skill}`]);
 			total += homebrew.total;
 			breakdown.push(...homebrew.breakdown);
@@ -1042,6 +1064,7 @@ class _CharSheetDerivedBuilder {
 	}
 
 	_getArmorMeta () {
+		if (this._form) return {armor: null, shield: null};
 		const armor = this._itemMetas.find(({state, item}) => state.isEquipped && item && ["LA", "MA", "HA"].includes(CharSheetCalc.getItemTypeAbv(item)));
 		const shield = this._itemMetas.find(({state, item}) => state.isEquipped && item && CharSheetCalc.getItemTypeAbv(item) === "S");
 		return {armor: armor?.item || null, shield: shield?.item || null};
@@ -1079,7 +1102,8 @@ class _CharSheetDerivedBuilder {
 				breakdown: [`${armor.name} ${base}`, ...(dexCap ? [`Dexterity ${UiUtil.intToBonus(dex)}${dexCap !== Infinity ? ` (max ${dexCap})` : ""}`] : [])],
 			});
 		} else {
-			options.push({total: 10 + abilityMods.dex, breakdown: ["Unarmored 10", `Dexterity ${UiUtil.intToBonus(abilityMods.dex)}`]});
+			if (this._form) options.push({total: this._form.ac, breakdown: [`${this._form.name} ${this._form.ac}`]});
+			else options.push({total: 10 + abilityMods.dex, breakdown: ["Unarmored 10", `Dexterity ${UiUtil.intToBonus(abilityMods.dex)}`]});
 			if (this._combat.mageArmor) options.push({total: 13 + abilityMods.dex, breakdown: ["Mage Armor 13", `Dexterity ${UiUtil.intToBonus(abilityMods.dex)}`]});
 
 			// Class/subclass features which replace the unarmored AC calculation
@@ -1132,7 +1156,7 @@ class _CharSheetDerivedBuilder {
 	}
 
 	_getSpeed ({abilities}) {
-		const raceSpeed = this._race?.speed ?? 30;
+		const raceSpeed = this._form?.speed ?? this._race?.speed ?? 30;
 		const speeds = typeof raceSpeed === "number" ? {walk: raceSpeed} : {...raceSpeed};
 		Object.keys(speeds).forEach(k => {
 			if (speeds[k] === true) speeds[k] = speeds.walk;
@@ -1140,7 +1164,7 @@ class _CharSheetDerivedBuilder {
 		});
 
 		let walk = speeds.walk ?? 30;
-		const breakdown = [`${this._race ? this._race.name : "Base"} ${walk} ft.`];
+		const breakdown = [`${this._form?.name || this._race?.name || "Base"} ${walk} ft.`];
 
 		const {armor, shield} = this._getArmorMeta();
 
@@ -1201,6 +1225,11 @@ class _CharSheetDerivedBuilder {
 	}
 
 	_getHp ({abilityMods}) {
+		if (this._form) {
+			const max = this._combat.exhaustion >= 4 ? Math.floor(this._form.hpMax / 2) : this._form.hpMax;
+			const current = Math.min(max, this._state.wildShape.hpCurrent);
+			return {max, current, temp: this._state.hpTemp || 0, breakdown: [`Wild Shape (${this._form.name}) ${this._form.hpMax}`, ...(max === this._form.hpMax ? [] : ["Exhaustion ÷2"])]};
+		}
 		const hpMethod = this._state.hpMethod || CharSheetConsts.HP_METHOD_AVERAGE;
 		const breakdown = [];
 		let total = 0;
@@ -1850,7 +1879,7 @@ class _CharSheetDerivedBuilder {
 
 		const attunedCount = this._itemMetas.filter(({state, item}) => item?.reqAttune && state.isAttuned).length;
 
-		const nonProfArmor = this._itemMetas
+		const nonProfArmor = this._form ? [] : this._itemMetas
 			.filter(({state, item}) => state.isEquipped && item && ["LA", "MA", "HA", "S"].includes(CharSheetCalc.getItemTypeAbv(item)) && !this.isArmorProficient(item))
 			.map(({item}) => item.name);
 

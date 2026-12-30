@@ -1274,6 +1274,7 @@ class ListPage {
 	}
 
 	_pOnLoad_bindMiscButtons () {
+		this._bindCharacterSheetButton();
 		this._bindPopoutButton();
 		this._bindLinkExportButton();
 		this._bindOtherButtons({
@@ -1527,6 +1528,32 @@ class ListPage {
 			});
 
 		btnReset.before(btnRoll);
+	}
+
+	_bindCharacterSheetButton () {
+		const kind = {
+			[UrlUtil.PG_ITEMS]: "item",
+			[UrlUtil.PG_SPELLS]: "spell",
+			[UrlUtil.PG_BESTIARY]: "monster",
+			[UrlUtil.PG_FEATS]: "feat",
+		}[UrlUtil.getCurrentPage()];
+		if (!kind) return;
+		const title = kind === "feat" ? "Check Prerequisites and Add to Character" : "Add to Character";
+		const btn = this._getOrTabRightButton("character-sheet", "glyphicon-user", {title});
+		btn.setAttribute("aria-label", title);
+		btn.vee.onn("click", async () => {
+			const ent = kind === "monster" ? this._dataList[Hist.lastLoadedId] : this._lastRender.entity;
+			btn.disabled = true;
+			try {
+				const {CharSheetReference} = await import("./charsheet/charsheet-reference.js");
+				await CharSheetReference.pSend({kind, ent});
+			} catch (e) {
+				JqueryUtil.doToast({type: "danger", content: "Could not update the saved character. See the console for details."});
+				setTimeout(() => { throw e; });
+			} finally {
+				btn.disabled = false;
+			}
+		});
 	}
 
 	_bindLinkExportButton ({btn} = {}) {
