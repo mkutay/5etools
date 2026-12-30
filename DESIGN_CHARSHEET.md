@@ -46,6 +46,39 @@ Existing saves start with no pins. Browser autosave, duplication and JSON import
 - Track conditions and exhaustion with rule previews. Add temporary effects such as Bless, Mage Armor, Haste and Rage with a visible source, duration and removal control. Include each effect in the relevant calculation breakdown.
 - Group actions, bonus actions and reactions by timing. Keep passive features available. Allow manual corrections for homebrew and effects the rules engine cannot determine.
 
+### Playing a turn
+
+Use **All** in Pinned Actions to find entries outside the current selection. **Timing** changes a row's group for this character. **Auto** restores the casting time from the spell data or the default for the attack or feature. Features without a clear timing appear under Other.
+
+Choose **Cast** on either tab. The dialog lists the available ways to pay and rechecks the selected cost on confirmation. Eligible rituals, cantrips and at-will spells can be cast without a slot. A grant with its own counter spends a use. Grants that refer to an unspecified resource ask the player to spend it manually. Manual slot and use controls remain available. **Undo** restores the previous cost, concentration and linked effects of the last cast. Editing an affected counter or effect, resting, switching characters or reloading clears that undo.
+
+Concentration belongs to the caster. Effects belong to the recipient. Casting Haste on an ally starts concentration. Checking **Apply Haste to my character** also changes this sheet's AC, speed and Dexterity saves. Replacing concentration requires confirmation and removes any linked effect. To receive Haste from someone else, use **Effect** and enter the caster's name.
+
+Damage queues one Constitution save per hit, including hits absorbed by temporary HP. The DC is 10 or half the damage rounded down, whichever is higher. Use **Roll CON**, **Pass** or **Fail**. A failed save, incapacitation or dropping to zero HP ends concentration. **End** dismisses it voluntarily.
+
+### Rules and manual adjustments
+
+Use the fork's 2014 rules. **Conditions** links to rule previews and tracks exhaustion. Apply predictable changes such as reduced movement, disadvantage from poison and the reduced HP maximum. Cancel opposing sources of advantage and disadvantage. Shift, Ctrl and Alt request advantage, disadvantage and a straight roll respectively. Leave situational decisions such as line of sight, target selection and damage resistance to the player.
+
+| Effect | Changes on this sheet |
+| --- | --- |
+| Bless | Add 1d4 to attacks and saving throws, including concentration and death saves. |
+| Mage Armor | Consider 13 + Dexterity as a base AC option while unarmored. |
+| Haste | Double speed, add 2 AC and grant advantage on Dexterity saves. The player tracks the extra action and the turn after Haste ends. |
+| Rage | Offer to spend a use. End concentration and prevent casting. Outside heavy armor, grant advantage on Strength checks and saves, add damage to eligible melee attacks and list physical resistances. |
+| Custom | Apply a signed adjustment to AC, speed, initiative, weapon attacks or damage, skills or saving throws. Reapplying the same source and target updates the value. |
+
+Durations are reminders. The player removes expired effects during play. A short rest clears the standard one-minute effects and known short concentration spells. A long rest clears concentration and temporary effects. Adjust exhaustion after a qualifying rest. Printed stats include active bonuses and a short summary of their sources.
+
+Store conditions, exhaustion, effects, the concentration spell with pending saves and timing overrides on each character. Default missing fields for older saves. Keep undo in memory. `CharSheetCombat` defines the rules, `CharSheetCalc` computes the resulting stats and roll modifiers, and `CharSheetUiCombat` connects both tabs to the same state.
+
+### Acceptance checks
+
+1. Cast Bless on yourself using a higher-level slot. Cancel a replacement, then confirm it and undo. Verify the original spell, effect and counters on both tabs.
+2. Take two hits, reload, pass the first save and fail the second. Check that an ally's effect survives. Repeat with temporary HP and with a hit that drops the character to zero.
+3. Use Pact Magic, Mystic Arcanum and a daily grant on a multiclass character. Check both rest types and verify that a depleted option disappears.
+4. Combine Haste and exhaustion, then remove each. Verify the breakdowns, roll modifiers and printed summary. Change a custom action's timing and round-trip the character through JSON.
+
 ## Step 3 — Connect the rest of 5etools
 
 Let the player send a spell or item from its reference page to a chosen character, check feat prerequisites, and load saved characters into the DM Screen initiative tracker. Use the bestiary for companions, familiars and Wild Shape. Transformations must preserve the original character and offer a way to revert.

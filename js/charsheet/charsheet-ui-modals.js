@@ -48,13 +48,16 @@ export class CharSheetUiModals {
 	 *   `groupedSelect`, `bool`. `fnGetField(value)` can override a field's options based on the other values;
 	 *   `isHidden(value)` hides it. `dependsOn` identifies the property which updates this field.
 	 * @param [fnValidate] Return an error message to stop the dialog from closing.
+	 * @param [htmlDescription] Explanatory text above the fields.
+	 * @param [hasPreviews] Allow rules previews to open above the dialog.
 	 * @param [fnOnChange] Called with `(value, prop)` after a change, e.g. to reset a dependent value.
 	 */
-	static async pGetEditedEntry ({title, entry, fields, fnValidate = null, fnOnChange = null, textConfirm = "Save"}) {
+	static async pGetEditedEntry ({title, entry, fields, fnValidate = null, fnOnChange = null, textConfirm = "Save", htmlDescription = null, hasPreviews = false}) {
 		const value = MiscUtil.copyFast(entry);
-		const {eleModalInner, eleModalFooter, doClose, pGetResolved} = this._getModal({title});
+		const {eleModalInner, eleModalFooter, doClose, pGetResolved} = this._getModal({title, hasPreviews});
 
 		const wrpForm = veT`<div class="ve-charsheet__form"></div>`;
+		if (htmlDescription) wrpForm.vee.appends(veT`<div>${htmlDescription}</div>`);
 		const doConfirm = () => {
 			const err = fnValidate?.(value);
 			if (err) return JqueryUtil.doToast({type: "warning", content: err});

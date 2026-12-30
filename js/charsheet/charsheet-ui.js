@@ -1,5 +1,7 @@
 import {CharSheetConsts} from "./charsheet-consts.js";
 import {CharSheetCalc} from "./charsheet-calc.js";
+import {CharSheetCombat} from "./charsheet-combat.js";
+import {CharSheetUiCombat} from "./charsheet-ui-combat.js";
 import {CharSheetUiUtil} from "./charsheet-ui-util.js";
 import {CharSheetEquipmentUtil} from "./charsheet-equipment.js";
 import {CharSheetHomebrew} from "./charsheet-homebrew.js";
@@ -26,6 +28,8 @@ export class CharSheetUi extends BaseComponent {
 		"alignment",
 		"isInspired",
 		"pinnedActions",
+		"actionTimings",
+		"concentration",
 		"abilityMethod",
 		"abilityRolls",
 		"abilityGenerator",
@@ -77,6 +81,7 @@ export class CharSheetUi extends BaseComponent {
 		this._tabMetas = null;
 
 		this._statGen = null;
+		this.combat = new CharSheetUiCombat({parent: this});
 		this._pageBuild = new CharSheetUiBuild({parent: this});
 		this._pageSpells = new CharSheetUiSpells({parent: this});
 		this._pageStats = new CharSheetUiStats({parent: this, spells: this._pageSpells});
@@ -91,6 +96,11 @@ export class CharSheetUi extends BaseComponent {
 			xp: 0,
 			isInspired: false,
 			pinnedActions: [],
+			actionTimings: {},
+			conditions: [],
+			exhaustion: 0,
+			concentration: null,
+			activeEffects: [],
 
 			sources: [...CharSheetConsts.SOURCES_DEFAULT],
 
@@ -202,6 +212,7 @@ export class CharSheetUi extends BaseComponent {
 
 		if (![state.race, state.background].every(it => it == null || isRef(it))) return null;
 		if (!state.pinnedActions.every(it => isString(it) && it) || new Set(state.pinnedActions).size !== state.pinnedActions.length) return null;
+		if (!CharSheetCombat.isValidState(state)) return null;
 		if (!state.sources.every(isString) || !state.abilityRolls.every(Number.isInteger)) return null;
 		if (state.abilityRolls.length && state.abilityRolls.length !== Parser.ABIL_ABVS.length) return null;
 		const {formula, rules, rollOrder, manual, pointbuy, array} = state.abilityGenerator;
@@ -243,6 +254,7 @@ export class CharSheetUi extends BaseComponent {
 
 	/** Load a character. Missing props (e.g. from a character saved by an older version of the sheet) are defaulted. */
 	setStateFrom (toLoad, isOverwrite = false) {
+		this.combat.clearUndo();
 		const state = {...this._getDefaultState(), ...MiscUtil.copyFast(toLoad?.state || {})};
 		this._isSuppressDerived = true;
 		try {
@@ -382,12 +394,17 @@ export class CharSheetUi extends BaseComponent {
 			const key = `item:${item.id}`;
 			if (!out.has(key)) out.set(key, {name: item.name, detail: "Item", item});
 		});
+		for (const [key, action] of out) {
+			action.key = key;
+			action.timing = this._state.actionTimings[key] || CharSheetCombat.getTiming(action, this._data);
+		}
 		return out;
 	}
 
-	getPinnedActions () {
-		if (!this._state.pinnedActions.length) return [];
+	getPinnedActions ({isAll = false} = {}) {
+		if (!isAll && !this._state.pinnedActions.length) return [];
 		const options = this.getPinOptions();
+		if (isAll) return [...options.values()];
 		return this._state.pinnedActions.map(key => options.get(key)).filter(Boolean);
 	}
 
@@ -820,6 +837,7 @@ export class CharSheetUi extends BaseComponent {
 		const nxt = Math.max(0, Math.min(max, hp));
 		this._proxyAssignSimple("state", {
 			hpCurrent: nxt >= max ? null : nxt,
+			...(nxt < current ? CharSheetCombat.getDamagePatch(this._state, current - nxt, nxt) : {}),
 			...(current === 0 && nxt > 0 ? {deathSaveSuccesses: 0, deathSaveFailures: 0} : {}),
 		});
 	}
@@ -829,10 +847,12 @@ export class CharSheetUi extends BaseComponent {
 		if (!Number.isFinite(amount) || amount <= 0) return;
 		const temp = this._state.hpTemp || 0;
 		const absorbed = Math.min(temp, amount);
+		const hpAfter = Math.max(0, this._derived.hp.current - (amount - absorbed));
 		this._proxyAssignSimple("state", {
+			...CharSheetCombat.getDamagePatch(this._state, amount, hpAfter),
 			hpTemp: temp - absorbed,
 			// Keep full HP tracking the maximum if temporary HP absorbed all damage.
-			...(amount > absorbed ? {hpCurrent: Math.max(0, this._derived.hp.current - (amount - absorbed))} : {}),
+			...(amount > absorbed ? {hpCurrent: hpAfter} : {}),
 		});
 	}
 
@@ -864,23 +884,29 @@ export class CharSheetUi extends BaseComponent {
 
 	async pRollDeathSave (evt) {
 		if (!this.canRollDeathSave()) return;
-		const total = await CharSheetUiUtil.pRollD20({
+		const roll = this._derived.deathSaveRoll;
+		const natural = await CharSheetUiUtil.pRollD20({
 			evt,
 			rollerName: CharSheetUiUtil.getRollerName(this._state),
 			label: "Death Saving Throw",
 			bonus: 0,
+			roll: {advantage: roll.advantage},
+			isResultUsed: true,
 		});
-		if (total == null || !this.canRollDeathSave()) return;
+		if (natural == null || !this.canRollDeathSave()) return;
 
 		// A 20 regains 1 hit point; a 1 counts as two failures (PHB p. 197)
-		if (total >= 20) {
+		if (natural >= 20) {
 			this.setHpCurrent(1);
 			JqueryUtil.doToast({type: "success", content: "Natural 20! You regain 1 hit point."});
 			return;
 		}
 
-		const successes = Math.min(3, this._state.deathSaveSuccesses + (total >= 10 ? 1 : 0));
-		const failures = Math.min(3, this._state.deathSaveFailures + (total >= 10 ? 0 : total <= 1 ? 2 : 1));
+		const bonus = roll.isBlessed && natural > 1 ? await CharSheetUiUtil.pRoll({rollerName: CharSheetUiUtil.getRollerName(this._state), label: "Bless", toRoll: "1d4", isResultUsed: true}) : 0;
+		if (bonus == null || !this.canRollDeathSave()) return;
+		const isSuccess = natural > 1 && natural + bonus + roll.bonus >= 10;
+		const successes = Math.min(3, this._state.deathSaveSuccesses + (isSuccess ? 1 : 0));
+		const failures = Math.min(3, this._state.deathSaveFailures + (isSuccess ? 0 : natural <= 1 ? 2 : 1));
 		this._proxyAssignSimple("state", {deathSaveSuccesses: successes, deathSaveFailures: failures});
 
 		if (failures >= 3) JqueryUtil.doToast({type: "danger", content: "Three failed death saving throws. The character dies."});
@@ -903,9 +929,11 @@ export class CharSheetUi extends BaseComponent {
 
 	/** A short rest restores pact magic slots and short-rest features. Hit dice are spent separately, from the "Hit Dice" box. */
 	doShortRest () {
+		this.combat.clearUndo();
 		const cntResources = (this._derived.resources || []).filter(it => it.recharge === CharSheetResources.RECHARGE_SHORT && it.spent).length;
 		this._proxyAssignSimple("state", {
 			pactSlotsSpent: 0,
+			...this.combat.getRestPatch({isLong: false}),
 			resourcesSpent: this._getResourcesSpentAfterRest({isLong: false}),
 		});
 		const restored = [
@@ -922,11 +950,12 @@ export class CharSheetUi extends BaseComponent {
 	async pDoLongRest () {
 		if (!await InputUiUtil.pGetUserBoolean({
 			title: "Long Rest",
-			htmlDescription: "Regain all hit points, spell slots, and limited-use features, and up to half of your total hit dice?",
+			htmlDescription: "Regain all hit points, spell slots, and limited-use features, and up to half of your total hit dice? This ends concentration and temporary effects. Adjust exhaustion separately after resting.",
 			textYes: "Take a Long Rest",
 			textNo: "Cancel",
 		})) return;
 
+		this.combat.clearUndo();
 		let toRegain = Math.max(1, Math.floor(this._derived.totalLevel / 2));
 		const hitDiceSpent = {};
 		this._derived.hitDice.forEach(({faces, spent}) => {
@@ -939,6 +968,7 @@ export class CharSheetUi extends BaseComponent {
 			hpCurrent: null,
 			hpTemp: 0,
 			hitDiceSpent,
+			...this.combat.getRestPatch({isLong: true}),
 			spellSlotsSpent: {},
 			pactSlotsSpent: 0,
 			arcanumSpent: {},

@@ -11,11 +11,14 @@ export class CharSheetUiUtil {
 	// region Dice
 
 	/** Roll a d20 test. SHIFT/CTRL roll with advantage/disadvantage, as elsewhere on the site. */
-	static async pRollD20 ({evt, rollerName, label, bonus}) {
-		const mod = UiUtil.intToBonus(bonus || 0);
+	static async pRollD20 ({evt, rollerName, label, bonus, roll, isResultUsed = false}) {
+		const mod = UiUtil.intToBonus(bonus || 0) + (roll?.isBlessed ? "+1d4" : "");
 		const entry = {type: "dice", toRoll: `1d20${mod}`, subType: "d20", d20mod: mod};
-		const {rollCount, entry: entryRoll} = Renderer.dice.getEventModifiedRollMeta(evt || {}, entry);
-		return Renderer.dice.pRollEntry(entryRoll, {isUser: false, name: rollerName, label}, {rollCount});
+		const modifiers = evt?.altKey ? {} : evt && (evt.shiftKey || EventUtil.isCtrlMetaKey(evt))
+			? evt
+			: {shiftKey: roll?.advantage === 1, ctrlKey: roll?.advantage === -1};
+		const {rollCount, entry: entryRoll} = Renderer.dice.getEventModifiedRollMeta(modifiers, entry);
+		return Renderer.dice.pRollEntry(entryRoll, {isUser: false, name: rollerName, label}, {rollCount, isResultUsed});
 	}
 
 	/** Roll damage. SHIFT rolls a critical hit, CTRL halves the result, as elsewhere on the site. */
@@ -25,14 +28,14 @@ export class CharSheetUiUtil {
 		return Renderer.dice.pRollEntry(entryRoll, {isUser: false, name: rollerName, label}, {rollCount});
 	}
 
-	static async pRoll ({rollerName, label, toRoll}) {
-		return Renderer.dice.pRollEntry({type: "dice", toRoll}, {isUser: false, name: rollerName, label});
+	static async pRoll ({rollerName, label, toRoll, isResultUsed = false}) {
+		return Renderer.dice.pRollEntry({type: "dice", toRoll}, {isUser: false, name: rollerName, label}, {isResultUsed});
 	}
 
 	static getRollHint ({isDamage = false} = {}) {
 		return isDamage
 			? "Click to roll. SHIFT-click to roll a critical hit; CTRL-click to halve the damage."
-			: "Click to roll. SHIFT-click to roll with advantage; CTRL-click to roll with disadvantage.";
+			: "Click to roll. SHIFT for advantage, CTRL for disadvantage, ALT for a straight roll.";
 	}
 
 	// endregion

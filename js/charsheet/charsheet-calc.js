@@ -2,6 +2,7 @@ import {CharSheetConsts} from "./charsheet-consts.js";
 import {CharSheetChoiceUtil} from "./charsheet-choices.js";
 import {CharSheetHomebrew} from "./charsheet-homebrew.js";
 import {CharSheetResources} from "./charsheet-resources.js";
+import {CharSheetCombat} from "./charsheet-combat.js";
 
 /**
  * Computes everything on the sheet which can be derived from the character's state and the 5etools data.
@@ -247,12 +248,20 @@ class _CharSheetDerivedBuilder {
 		this._featureNames = new Set();
 		this._optionalFeatures = []; // {uid, ent, sourceLabel}
 		this._modifiers = CharSheetHomebrew.getActiveModifiers(state);
+		for (const effect of state.activeEffects || []) {
+			if (effect.type === "custom") this._modifiers.push({label: effect.source, target: effect.target, value: effect.value});
+		}
 	}
 
 	/* -------------------------------------------- */
 
 	build () {
 		this._buildEntities();
+		this._combat = new CharSheetCombat({
+			state: this._state,
+			armorType: CharSheetCalc.getItemTypeAbv(this._getArmorMeta().armor),
+			barbarianLevel: this._getClassLevel("barbarian"),
+		});
 
 		this._buildRace();
 		this._buildBackground();
@@ -275,6 +284,24 @@ class _CharSheetDerivedBuilder {
 		const spellcastingBase = this._getSpellcasting(ctx);
 		const spells = this._getSpells({spellcasting: spellcastingBase});
 		const spellcasting = this._getSpellcastingWithCounts({spellcasting: spellcastingBase, spells});
+		const attacks = this._getAttacks({...ctx, spellcasting, spells});
+		const inventory = this._getInventory(ctx);
+		const initiative = this._getInitiative(ctx);
+		for (const ab of Parser.ABIL_ABVS) {
+			abilities[ab].roll = this._combat.getRoll("check", ab);
+			saves[ab].roll = this._combat.getRoll("save", ab);
+			saves[ab].breakdown.push(...saves[ab].roll.breakdown);
+		}
+		Object.values(skills).forEach(skill => {
+			skill.roll = this._combat.getRoll("check", skill.ability);
+			skill.breakdown.push(...skill.roll.breakdown);
+		});
+		initiative.roll = abilities.dex.roll;
+		initiative.breakdown.push(...initiative.roll.breakdown);
+		attacks.filter(it => it.attackBonus != null).forEach(atk => {
+			atk.roll = this._combat.getRoll("attack");
+			atk.attackBreakdown = [...(atk.attackBreakdown || []), ...atk.roll.breakdown];
+		});
 
 		return {
 			totalLevel: this._totalLevel,
@@ -290,7 +317,8 @@ class _CharSheetDerivedBuilder {
 			saves,
 			skills,
 			passives: this._getPassives({skills}),
-			initiative: this._getInitiative(ctx),
+			initiative,
+			deathSaveRoll: this._getDeathSaveRoll(),
 			speed: this._getSpeed({abilities}),
 			ac,
 			hp,
@@ -309,8 +337,9 @@ class _CharSheetDerivedBuilder {
 			spellcasting,
 			spells,
 
-			attacks: this._getAttacks({...ctx, spellcasting, spells}),
-			inventory: this._getInventory(ctx),
+			attacks,
+			inventory,
+			castBlockReason: CharSheetCombat.getCastBlockReason({state: this._state, hp, inventory}),
 		};
 	}
 
@@ -400,10 +429,10 @@ class _CharSheetDerivedBuilder {
 		}
 	}
 
-	_addAdditionalSpells ({additionalSpells, keyBase, sourceLabel, level}) {
+	_addAdditionalSpells ({additionalSpells, keyBase, sourceLabel, level, classId = null}) {
 		const meta = CharSheetChoiceUtil.getAdditionalSpellsMeta({additionalSpells, keyBase, sourceLabel, level, choices: this._choices});
 		meta.slots.forEach(slot => this._addSlot(slot));
-		this._spellsGranted.push(...meta.spells.map(it => ({...it, ability: meta.ability})));
+		this._spellsGranted.push(...meta.spells.map(it => ({...it, ability: meta.ability, classId})));
 		if (meta.ability && meta.spells.length) this._spellcastingAbilitiesGranted.push({ability: meta.ability, sourceLabel});
 	}
 
@@ -580,7 +609,7 @@ class _CharSheetDerivedBuilder {
 
 		this._addOptionalFeatureSlots({optionalfeatureProgression: cls.optionalfeatureProgression, level, keyBase, sourceLabel});
 
-		this._addAdditionalSpells({additionalSpells: cls.additionalSpells, keyBase, sourceLabel, level});
+		this._addAdditionalSpells({additionalSpells: cls.additionalSpells, keyBase, sourceLabel, level, classId: meta.id});
 	}
 
 	_buildSubclass (meta) {
@@ -621,7 +650,7 @@ class _CharSheetDerivedBuilder {
 
 		this._addOptionalFeatureSlots({optionalfeatureProgression: subclass.optionalfeatureProgression, level, keyBase: `${keyBase}|subclass`, sourceLabel});
 
-		this._addAdditionalSpells({additionalSpells: subclass.additionalSpells, keyBase: `${keyBase}|subclass`, sourceLabel, level});
+		this._addAdditionalSpells({additionalSpells: subclass.additionalSpells, keyBase: `${keyBase}|subclass`, sourceLabel, level, classId: meta.id});
 	}
 
 	/** Features from the class' own book are always included; others only if their book is enabled. */
@@ -948,6 +977,12 @@ class _CharSheetDerivedBuilder {
 		return out;
 	}
 
+	_getDeathSaveRoll () {
+		const roll = this._combat.getRoll("save");
+		const modifiers = this._getModifierMeta(["save:all"]);
+		return {...roll, bonus: modifiers.total, breakdown: [...roll.breakdown, ...modifiers.breakdown]};
+	}
+
 	_getPassives ({skills}) {
 		const isObservant = this._feats.some(it => it.feat.name.toLowerCase() === "observant");
 		const get = skill => {
@@ -956,7 +991,9 @@ class _CharSheetDerivedBuilder {
 			if (bonusObservant) breakdown.push(`Observant +5`);
 			const homebrew = this._getModifierMeta([`passive:${skill}`]);
 			breakdown.push(...homebrew.breakdown);
-			return {total: 10 + skills[skill].total + bonusObservant + homebrew.total, breakdown};
+			const adjustment = 5 * skills[skill].roll.advantage;
+			if (adjustment) breakdown.push(`${adjustment > 0 ? "Advantage" : "Disadvantage"} ${UiUtil.intToBonus(adjustment)}`);
+			return {total: 10 + skills[skill].total + bonusObservant + homebrew.total + adjustment, breakdown};
 		};
 		return {
 			perception: get("perception"),
@@ -1043,6 +1080,7 @@ class _CharSheetDerivedBuilder {
 			});
 		} else {
 			options.push({total: 10 + abilityMods.dex, breakdown: ["Unarmored 10", `Dexterity ${UiUtil.intToBonus(abilityMods.dex)}`]});
+			if (this._combat.mageArmor) options.push({total: 13 + abilityMods.dex, breakdown: ["Mage Armor 13", `Dexterity ${UiUtil.intToBonus(abilityMods.dex)}`]});
 
 			// Class/subclass features which replace the unarmored AC calculation
 			if (this._hasFeature("unarmored defense")) {
@@ -1055,6 +1093,11 @@ class _CharSheetDerivedBuilder {
 		const best = options.sort((a, b) => b.total - a.total)[0];
 		let total = best.total;
 		const breakdown = [...best.breakdown];
+		if (this._combat.mageArmor && armor) breakdown.push("Mage Armor inactive while armored");
+		if (this._combat.haste) {
+			total += 2;
+			breakdown.push("Haste +2");
+		}
 
 		if (shield) {
 			const shieldAc = shield.ac || 2;
@@ -1135,11 +1178,26 @@ class _CharSheetDerivedBuilder {
 			breakdown.push(`Misc. ${UiUtil.intToBonus(misc)} ft.`);
 		}
 
+		let multiplier = 1;
+		if (this._combat.haste) {
+			multiplier *= 2;
+			breakdown.push("Haste ×2");
+		}
+		if (this._combat.exhaustion >= 2) {
+			multiplier *= this._combat.exhaustion >= 5 ? 0 : 0.5;
+			breakdown.push(this._combat.exhaustion >= 5 ? "Exhaustion: speed 0" : "Exhaustion ÷2");
+		}
+		for (const condition of ["grappled", "restrained", "paralyzed", "petrified", "stunned", "unconscious"]) {
+			if (!this._combat.conditions.has(condition)) continue;
+			multiplier = 0;
+			breakdown.push(`${condition.toTitleCase()}: speed 0`);
+		}
+		const scale = speed => Math.max(0, Math.floor(speed * multiplier));
 		const other = Object.entries(speeds)
 			.filter(([k, v]) => k !== "walk" && Parser.SPEED_MODES.includes(k) && v)
-			.map(([k, v]) => ({mode: k, speed: v}));
+			.map(([k, v]) => ({mode: k, speed: scale(v)}));
 
-		return {walk, other, breakdown};
+		return {walk: scale(walk), other, breakdown};
 	}
 
 	_getHp ({abilityMods}) {
@@ -1192,8 +1250,12 @@ class _CharSheetDerivedBuilder {
 			breakdown.push(`Misc. ${UiUtil.intToBonus(misc)}`);
 		}
 
-		const max = this._state.hpMaxOverride != null ? this._state.hpMaxOverride : Math.max(total, this._classMetas.length ? 1 : 0);
+		let max = this._state.hpMaxOverride != null ? this._state.hpMaxOverride : Math.max(total, this._classMetas.length ? 1 : 0);
 		if (this._state.hpMaxOverride != null) breakdown.push(`(set manually to ${this._state.hpMaxOverride})`);
+		if (this._combat.exhaustion >= 4) {
+			max = Math.floor(max / 2);
+			breakdown.push("Exhaustion ÷2");
+		}
 
 		const current = this._state.hpCurrent != null ? Math.min(this._state.hpCurrent, max) : max;
 
@@ -1229,7 +1291,7 @@ class _CharSheetDerivedBuilder {
 			.filter(Boolean);
 		const getWithHomebrew = (arr, target) => [...getNames(arr), ...this._getModifierValues(target)].unique();
 		return {
-			resist: getWithHomebrew(this._race?.resist, "resist"),
+			resist: [...getWithHomebrew(this._race?.resist, "resist"), ...(this._combat.rage ? ["bludgeoning", "piercing", "slashing"] : [])].unique(),
 			immune: getWithHomebrew(this._race?.immune, "immune"),
 			vulnerable: getWithHomebrew(this._race?.vulnerable, "vulnerable"),
 			conditionImmune: getWithHomebrew(this._race?.conditionImmune, "conditionImmune"),
@@ -1452,14 +1514,18 @@ class _CharSheetDerivedBuilder {
 		this._spellsGranted.forEach(granted => {
 			const spell = this._data.getSpell(granted.uid);
 			if (!spell) return;
-			if (out.some(it => it.name === spell.name && it.source === spell.source && it.isGranted)) return;
+			// Grants from different sources can have separate costs and recharge schedules.
+			const id = `granted:${granted.uid}:${granted.sourceLabel}`;
+			if (out.some(it => it.id === id)) return;
 			out.push({
-				id: `granted:${granted.uid}:${granted.sourceLabel}`,
+				id,
 				resourceId: this._getGrantedSpellResourceId(granted),
+				recharge: granted.recharge,
+				castAtLevel: granted.castAtLevel,
 				name: spell.name,
 				source: spell.source,
 				level: spell.level,
-				classId: null,
+				classId: granted.classId,
 				className: null,
 				ability: granted.ability || null,
 				isGranted: true,
@@ -1539,7 +1605,8 @@ class _CharSheetDerivedBuilder {
 				const bonusStyleDamage = isDueling && !isRanged && !props.includes("2H") ? 2 : 0;
 
 				const attackBonus = abilityMods[ab] + (isProf ? pb : 0) + bonusMagicAttack + bonusStyleAttack + homebrewAttack.total;
-				const damageBonus = abilityMods[ab] + bonusMagicDamage + bonusStyleDamage + homebrewDamage.total;
+				const rageBonus = !isRanged && ab === "str" ? this._combat.rageDamage : 0;
+				const damageBonus = abilityMods[ab] + bonusMagicDamage + bonusStyleDamage + homebrewDamage.total + rageBonus;
 
 				let dmgDice = item.dmg1 || "1";
 				if (isMonkWeapon) {
@@ -1560,6 +1627,7 @@ class _CharSheetDerivedBuilder {
 					source: item.source,
 					isItem: true,
 					itemId: state.id,
+					damageBreakdown: [...homebrewDamage.breakdown, rageBonus ? `Rage +${rageBonus}` : null],
 					attackBonus,
 					attackBreakdown,
 					damage: this._getDamageString(dmgDice, damageBonus),
@@ -1573,12 +1641,14 @@ class _CharSheetDerivedBuilder {
 		{
 			const ab = isMartialArts && abilityMods.dex > abilityMods.str ? "dex" : "str";
 			const dice = isMartialArts ? CharSheetCalc.getMartialArtsDie(lvlMonk) : "1";
+			const rageBonus = ab === "str" ? this._combat.rageDamage : 0;
 			out.push({
 				name: "Unarmed Strike",
+				damageBreakdown: [...homebrewDamage.breakdown, rageBonus ? `Rage +${rageBonus}` : null],
 				isItem: false,
 				attackBonus: abilityMods[ab] + pb + homebrewAttack.total,
 				attackBreakdown: [`${Parser.attAbvToFull(ab)} ${UiUtil.intToBonus(abilityMods[ab])}`, `Proficiency ${UiUtil.intToBonus(pb)}`, ...homebrewAttack.breakdown],
-				damage: this._getDamageString(dice, abilityMods[ab] + homebrewDamage.total),
+				damage: this._getDamageString(dice, abilityMods[ab] + homebrewDamage.total + rageBonus),
 				damageType: "bludgeoning",
 			});
 		}
@@ -1652,6 +1722,7 @@ class _CharSheetDerivedBuilder {
 					isCustom: true,
 					attackBonus: abMod + (atk.isProficient ? pb : 0) + bonusMisc + bonusOther,
 					attackBreakdown,
+					damageBreakdown: isSpell ? [] : homebrewDamage.breakdown,
 					damage: dice ? this._getDamageString(dice, damageBonus) : (damageBonus ? `${damageBonus}` : null),
 					damageType: atk.damageType || null,
 					range: atk.range || null,

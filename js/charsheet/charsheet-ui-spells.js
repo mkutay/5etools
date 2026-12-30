@@ -30,10 +30,13 @@ export class CharSheetUiSpells {
 		this._parent._addHookBase("spellSlotsSpent", hk);
 		this._parent._addHookBase("pactSlotsSpent", hk);
 		this._parent._addHookBase("arcanumSpent", hk);
+		this._addHookDerived("castBlockReason", hk);
+		this._addHookDerived("resources", hk);
 		hk();
 
 		veT`<div class="ve-charsheet__sheet">
 			${wrpHeader}
+			${this._parent.combat.renderStatus()}
 			${wrpLevels}
 		</div>`.vee.appendTo(wrp);
 	}
@@ -243,7 +246,7 @@ export class CharSheetUiSpells {
 				${this.getSpellName(sp)}
 				${sp.grantLabel ? `<span class="ve-muted ve-small ve-ml-1 ve-charsheet__spell-grant">${sp.grantLabel.qq()}</span>` : null}
 				${selClass}
-				${btnRemove}
+				<div class="ve-charsheet__spell-controls no-print">${this._parent.combat.getCastButton(sp)}${btnRemove}</div>
 			</div>`;
 		});
 

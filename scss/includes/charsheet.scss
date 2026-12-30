@@ -1596,13 +1596,62 @@
 
 			&pin-spell {
 				display: grid;
-				grid-template-columns: minmax(0, 1fr) 56px 90px;
+				grid-template-columns: minmax(0, 1fr) 48px;
 				align-items: center;
 				gap: 4px;
 
 				> span {
 					font-size: 12px;
 				}
+			}
+
+			&pin-timing {
+				font-size: 11px;
+				font-weight: bold;
+				text-transform: uppercase;
+				margin: 8px 0 2px;
+				color: var(--charsheet-label);
+			}
+
+			&pin-cast {
+				display: grid;
+				grid-template-columns: minmax(0, 1fr) auto;
+				gap: 6px;
+				align-items: center;
+
+				> div {
+					border-bottom: 0;
+				}
+			}
+
+			&spell-controls {
+				display: grid;
+				grid-template-columns: auto 20px;
+				gap: 4px;
+				align-items: center;
+				flex-shrink: 0;
+				margin-left: auto;
+			}
+
+			&status {
+				font-size: 13px;
+				margin: 8px 0;
+				overflow-wrap: anywhere;
+			}
+
+			&status-row {
+				display: flex;
+				align-items: center;
+				flex-wrap: wrap;
+				gap: 4px 8px;
+				padding: 3px 0;
+			}
+
+			&concentration {
+				padding: 3px 8px;
+				margin: 4px 0;
+				border-left: 3px solid vars.$rgb-link-blue;
+				background: vars.$rgb-stripe-grey;
 			}
 
 			&pin-slots {
@@ -2026,6 +2075,8 @@
 
 				&fold,
 				&identity .ve-btn,
+				&status .ve-btn,
+				&spell-row .ve-btn,
 				&pins .ve-btn,
 				&pin-rows > div {
 					min-height: 32px;
@@ -2039,6 +2090,11 @@
 
 				&pin-rows .ve-charsheet__resource-uses {
 					max-width: 120px;
+				}
+
+				&spell-row {
+					flex-wrap: wrap;
+					overflow-wrap: anywhere;
 				}
 			}
 

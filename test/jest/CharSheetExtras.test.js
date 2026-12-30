@@ -68,7 +68,7 @@ const RACE_TIEFLING = {
 const ITEMS = [
 	{name: "Chain Mail", source: "PHB", type: "HA", ac: 16, rarity: "none", weight: 55},
 	{name: "Leather Armor", source: "PHB", type: "LA", ac: 11, rarity: "none", weight: 10},
-	{name: "Longsword", source: "PHB", type: "M", weapon: true, weaponCategory: "martial", rarity: "none", weight: 3},
+	{name: "Longsword", source: "PHB", type: "M", weapon: true, weaponCategory: "martial", dmg1: "1d8", rarity: "none", weight: 3},
 	{name: "Handaxe", source: "PHB", type: "M", weapon: true, weaponCategory: "simple", rarity: "none", weight: 2},
 	{name: "+1 Longsword", source: "DMG", type: "M", weapon: true, weaponCategory: "martial", rarity: "uncommon", bonusWeapon: "+1"},
 	{name: "Lute", source: "PHB", type: "INS", rarity: "none", weight: 2},
@@ -430,6 +430,84 @@ describe("Character sheet state", () => {
 		expect(ui.getPinnedActions().find(it => it.attack).attack.damage).toBe("2d10");
 		ui.setStateFrom({state: {name: "Another character"}}, true);
 		expect(ui.getPinnedActions()).toEqual([]);
+	});
+
+	it("Spends a granted spell use at the specified level and allows undo", () => {
+		const ui = getUi({classes: [{id: "b", name: "Barbarian", source: "PHB", level: 3}], race: {name: "Tiefling", source: "PHB"}});
+		const spell = ui.getDerivedCopy().spells.find(it => it.name === "Hellish Rebuke");
+		expect(ui.combat.getCastOptions(spell)).toMatchObject([{id: "grant", label: expect.stringContaining("Level 2")}]);
+		expect(ui.combat.doCast(spell.id, {optionId: "grant"})).toBe(true);
+		expect(ui.combat.getCastOptions(spell)).toEqual([]);
+		expect(ui.getStateCopy().resourcesSpent[spell.resourceId]).toBe(1);
+		ui.combat.undoCast();
+		expect(ui.getStateCopy().resourcesSpent).toEqual({});
+	});
+
+	it("Applies Rage to Strength melee damage, checks, saves and defenses until unconscious", () => {
+		const ui = getUi({items: [{id: "s", name: "Longsword", source: "PHB", isEquipped: true, quantity: 1}]});
+		const rage = {type: "rage", source: "", duration: "", spendRage: true};
+		expect(ui.combat.setEffect(rage)).toBe(true);
+		const d = ui.getDerivedCopy();
+		expect(d.resources.find(it => it.name === "Rage").remaining).toBe(1);
+		expect(d.attacks.find(it => it.name === "Longsword")).toMatchObject({damage: "1d8+2", damageBreakdown: ["Rage +2"]});
+		expect(d.saves.str.roll.advantage).toBe(1);
+		expect(d.skills.athletics.roll.advantage).toBe(1);
+		expect(d.defenses.resist).toEqual(expect.arrayContaining(["piercing", "slashing", "bludgeoning"]));
+		expect(d.castBlockReason).toMatch(/Rage/);
+		ui.setResourceSpent("class:b:rage", 2);
+		expect(ui.combat.setEffect(rage)).toBe(false);
+		ui.combat.setConditions(["unconscious"], 0);
+		expect(ui.getStateCopy().activeEffects).toEqual([]);
+		expect(ui.getDerivedCopy().saves.str.roll.advantage).toBe(0);
+	});
+
+	it("Combines temporary modifiers by source and shows the active AC calculation", () => {
+		const ui = getUi({items: [{id: "a", name: "Chain Mail", source: "PHB", quantity: 1}]});
+		const apply = type => ui.combat.setEffect({type, source: "Ally", duration: ""});
+		apply("mageArmor");
+		apply("haste");
+		apply("haste");
+		const cover = {type: "custom", source: "Cover", target: "ac", duration: "1 round"};
+		ui.combat.setEffect({...cover, value: 5});
+		ui.combat.setEffect({...cover, value: 2});
+		expect(ui.getDerivedCopy().ac).toMatchObject({total: 17, breakdown: expect.arrayContaining(["Mage Armor 13", "Haste +2", "Cover +2"])});
+		expect(ui.getDerivedCopy().saves.dex.roll.advantage).toBe(1);
+		ui.toggleItemEquipped("a");
+		expect(ui.getDerivedCopy().ac.total).toBe(20);
+		expect(ui.getDerivedCopy().castBlockReason).toMatch(/Chain Mail/);
+		expect(ui.combat.getRestPatch({isLong: false}).activeEffects.map(it => it.type)).toEqual(["mageArmor", "custom"]);
+		expect(ui.combat.getRestPatch({isLong: true})).toEqual({concentration: null, activeEffects: []});
+	});
+
+	it("Combines roll modifiers and applies exhaustion without healing when the maximum rises", () => {
+		const ui = getUi({race: {name: "Tiefling", source: "PHB"}, hpMaxOverride: 41});
+		for (const type of ["bless", "haste"]) ui.combat.setEffect({type, source: "Ally", duration: ""});
+		ui.combat.setConditions(["poisoned"], 4);
+		const d = ui.getDerivedCopy();
+		expect(d.speed.walk).toBe(30);
+		expect(d.hp).toMatchObject({max: 20, current: 20});
+		expect(d.saves.dex.roll).toMatchObject({advantage: 0, isBlessed: true});
+		expect(d.saves.con.roll).toMatchObject({advantage: -1, isBlessed: true});
+		expect(d.skills.perception.roll).toMatchObject({advantage: -1, isBlessed: false});
+		expect(d.passives.perception.total).toBe(5);
+		expect(d.attacks[0].roll).toMatchObject({advantage: -1, isBlessed: true});
+		ui.combat.setConditions(["grappled"], 0);
+		expect(ui.getDerivedCopy().speed.walk).toBe(0);
+		expect(ui.getDerivedCopy().hp).toMatchObject({max: 41, current: 20});
+	});
+
+	it("Rejects invalid combat fields and orphaned concentration effects on import", () => {
+		const ui = getUi();
+		ui.combat.setEffect({type: "custom", target: "speed", value: -5, source: "Terrain", duration: "1 round"});
+		const state = ui.getStateCopy();
+		expect(ui.getImportState(state)).toEqual(state);
+		const [effect] = state.activeEffects;
+		for (const raw of [
+			{exhaustion: 7}, {conditions: ["burning"]}, {conditions: ["prone", "prone"]},
+			{actionTimings: {unarmed: "unknown"}}, {concentration: {spellId: "x", name: "Bless", duration: "", dcs: [2]}},
+			{activeEffects: [null]}, {activeEffects: [effect, effect]}, {activeEffects: [{...effect, target: "invalid"}]},
+			{activeEffects: [{...effect, type: "bless", isLinked: true}]},
+		]) expect(ui.getImportState(raw)).toBeNull();
 	});
 
 	it("Should ignore unavailable pins and reject malformed pin lists", () => {

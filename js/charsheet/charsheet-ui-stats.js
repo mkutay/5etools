@@ -3,6 +3,7 @@ import {CharSheetUiUtil} from "./charsheet-ui-util.js";
 import {CharSheetUiModals} from "./charsheet-ui-modals.js";
 import {CharSheetHomebrew} from "./charsheet-homebrew.js";
 import {CharSheetResources} from "./charsheet-resources.js";
+import {CharSheetCombat} from "./charsheet-combat.js";
 
 /**
  * The "Character" page; the first page of the printed character sheet.
@@ -229,13 +230,13 @@ export class CharSheetUiStats {
 	_render_abilities () {
 		const eles = Parser.ABIL_ABVS.map(ab => {
 			const btnMod = veT`<button class="ve-charsheet__ability-mod ve-charsheet__rollable"></button>`
-				.vee.onn("click", evt => CharSheetUiUtil.pRollD20({evt, rollerName: this._getRollerName(), label: `${Parser.attAbvToFull(ab)} Check`, bonus: this._derived.abilities[ab].mod}));
+				.vee.onn("click", evt => CharSheetUiUtil.pRollD20({evt, rollerName: this._getRollerName(), label: `${Parser.attAbvToFull(ab)} Check`, bonus: this._derived.abilities[ab].mod, roll: this._derived.abilities[ab].roll}));
 			const dispScore = veT`<button class="ve-charsheet__ability-score ve-clickable" aria-label="Edit ${Parser.attAbvToFull(ab)}"></button>`
 				.vee.onn("click", () => this._parent.setActiveTab("build", {focus: ab}));
 
 			const hk = () => {
 				const meta = this._derived.abilities[ab];
-				btnMod.vee.txt(UiUtil.intToBonus(meta.mod)).vee.attr("title", CharSheetUiUtil.getTitle([`${Parser.attAbvToFull(ab)} check`, CharSheetUiUtil.getRollHint()]));
+				btnMod.vee.txt(UiUtil.intToBonus(meta.mod)).vee.attr("title", CharSheetUiUtil.getTitle([`${Parser.attAbvToFull(ab)} check`, ...meta.roll.breakdown, CharSheetUiUtil.getRollHint()]));
 				dispScore.vee.txt(meta.total).vee.attr("title", CharSheetUiUtil.getTitle([...meta.breakdown, "", "Click to edit ability scores (Build tab)"]));
 			};
 			this._addHookDerived("abilities", hk);
@@ -293,7 +294,7 @@ export class CharSheetUiStats {
 		const rows = Parser.ABIL_ABVS.map(ab => {
 			const {ele, bubble, btnVal} = this._getProfRow({
 				label: Parser.attAbvToFull(ab),
-				fnRoll: evt => CharSheetUiUtil.pRollD20({evt, rollerName: this._getRollerName(), label: `${Parser.attAbvToFull(ab)} Save`, bonus: this._derived.saves[ab].total}),
+				fnRoll: evt => CharSheetUiUtil.pRollD20({evt, rollerName: this._getRollerName(), label: `${Parser.attAbvToFull(ab)} Save`, bonus: this._derived.saves[ab].total, roll: this._derived.saves[ab].roll}),
 				fnClickBubble: () => this._parent.toggleSaveProficiency(ab),
 				fnContextBubble: () => this._parent.resetSaveProficiency(ab),
 			});
@@ -320,7 +321,7 @@ export class CharSheetUiStats {
 			const {ele, bubble, btnVal} = this._getProfRow({
 				label: skill.toTitleCase(),
 				labelHint: ab.uppercaseFirst(),
-				fnRoll: evt => CharSheetUiUtil.pRollD20({evt, rollerName: this._getRollerName(), label: skill.toTitleCase(), bonus: this._derived.skills[skill].total}),
+				fnRoll: evt => CharSheetUiUtil.pRollD20({evt, rollerName: this._getRollerName(), label: skill.toTitleCase(), bonus: this._derived.skills[skill].total, roll: this._derived.skills[skill].roll}),
 				fnClickBubble: () => this._parent.cycleSkillProficiency(skill),
 				fnContextBubble: () => this._parent.resetSkillProficiency(skill),
 			});
@@ -435,7 +436,7 @@ export class CharSheetUiStats {
 				${this._render_combat_hitDice()}
 				${this._render_combat_deathSaves()}
 			</div>
-			${this._render_combat_rests()}
+			${this._parent.combat.renderStatus({rests: this._render_combat_rests()})}
 		</div>`;
 	}
 
@@ -459,7 +460,7 @@ export class CharSheetUiStats {
 
 	_render_combat_initiative () {
 		const btn = veT`<button class="ve-charsheet__statbox-val ve-charsheet__rollable"></button>`
-			.vee.onn("click", evt => CharSheetUiUtil.pRollD20({evt, rollerName: this._getRollerName(), label: "Initiative", bonus: this._derived.initiative.total}));
+			.vee.onn("click", evt => CharSheetUiUtil.pRollD20({evt, rollerName: this._getRollerName(), label: "Initiative", bonus: this._derived.initiative.total, roll: this._derived.initiative.roll}));
 		const hk = () => btn.vee.txt(UiUtil.intToBonus(this._derived.initiative.total)).vee.attr("title", CharSheetUiUtil.getTitle([...this._derived.initiative.breakdown, "", CharSheetUiUtil.getRollHint()]));
 		this._addHookDerived("initiative", hk);
 		hk();
@@ -558,10 +559,14 @@ export class CharSheetUiStats {
 			return bubbles;
 		};
 
-		const btnRoll = veT`<button class="ve-btn ve-btn-xxs ve-btn-default no-print" title="Roll a death saving throw. 10 or higher succeeds; a 1 counts as two failures; a 20 regains 1 hit point.">Roll</button>`
+		const btnRoll = veT`<button class="ve-btn ve-btn-xxs ve-btn-default no-print">Roll</button>`
 			.vee.onn("click", evt => this._parent.pRollDeathSave(evt));
-		const hkRoll = () => btnRoll.disabled = !this._parent.canRollDeathSave();
+		const hkRoll = () => {
+			btnRoll.disabled = !this._parent.canRollDeathSave();
+			btnRoll.title = CharSheetUiUtil.getTitle(["Roll a death saving throw. 10 or higher succeeds. A natural 1 counts as two failures. A natural 20 restores 1 hit point.", ...this._derived.deathSaveRoll.breakdown, CharSheetUiUtil.getRollHint()]);
+		};
 		this._addHookDerived("hp", hkRoll);
+		this._addHookDerived("deathSaveRoll", hkRoll);
 		this._parent._addHookBase("deathSaveSuccesses", hkRoll);
 		this._parent._addHookBase("deathSaveFailures", hkRoll);
 		hkRoll();
@@ -582,7 +587,7 @@ export class CharSheetUiStats {
 			.vee.onn("click", () => this._parent.doShortRest());
 		const btnLong = veT`<button class="ve-btn ve-btn-xs ve-btn-default" title="Restore hit points, spell slots, limited uses, and half your hit dice"><span aria-hidden="true" class="glyphicon glyphicon-bed"></span> Long Rest</button>`
 			.vee.onn("click", () => this._parent.pDoLongRest());
-		return veT`<div class="ve-flex-h-center ve-btn-group no-print ve-mt-1">${btnShort}${btnLong}</div>`;
+		return veT`<div class="ve-btn-group">${btnShort}${btnLong}</div>`;
 	}
 
 	// endregion
@@ -619,10 +624,10 @@ export class CharSheetUiStats {
 		const eleName = this._getAttackName(atk, {isPinned});
 		const eleAttack = atk.attackBonus != null
 			? veT`<button class="ve-charsheet__rollable ve-charsheet__attack-btn" title="${CharSheetUiUtil.getTitle([...(atk.attackBreakdown || []), atk.range ? `Range ${atk.range}${atk.isCustom ? "" : " ft."}` : null, "", CharSheetUiUtil.getRollHint()]).qq()}">${UiUtil.intToBonus(atk.attackBonus)}</button>`
-				.vee.onn("click", evt => CharSheetUiUtil.pRollD20({evt, rollerName: this._getRollerName(), label: `${atk.name} Attack`, bonus: atk.attackBonus}))
+				.vee.onn("click", evt => CharSheetUiUtil.pRollD20({evt, rollerName: this._getRollerName(), label: `${atk.name} Attack`, bonus: atk.attackBonus, roll: atk.roll}))
 			: veT`<span class="ve-small">${(atk.saveText || "\u2014").qq()}</span>`;
 
-		const getBtnDamage = (dice, label) => veT`<button class="ve-charsheet__rollable ve-charsheet__attack-btn" title="${label ? `${label}\n` : ""}${CharSheetUiUtil.getRollHint({isDamage: true})}">${dice.qq()}</button>`
+		const getBtnDamage = (dice, label) => veT`<button class="ve-charsheet__rollable ve-charsheet__attack-btn" title="${CharSheetUiUtil.getTitle([label, ...(atk.damageBreakdown || []), CharSheetUiUtil.getRollHint({isDamage: true})]).qq()}">${dice.qq()}</button>`
 			.vee.onn("click", evt => CharSheetUiUtil.pRollDamage({evt, rollerName: this._getRollerName(), label: `${atk.name} Damage`, dice}));
 
 		return veT`<div class="ve-charsheet__attack-row">
@@ -876,6 +881,17 @@ export class CharSheetUiStats {
 	// region Pinned actions
 
 	_render_pins () {
+		let isAll = false;
+		const btnAll = veT`<button class="ve-btn ve-btn-xs ve-btn-default" aria-pressed="false" title="Show all actions and features">All</button>`
+			.vee.onn("click", () => {
+				isAll = !isAll;
+				btnAll.vee.attr("aria-pressed", `${isAll}`).vee.txt(isAll ? "Pinned" : "All");
+				btnAll.title = isAll ? "Show only pinned actions" : "Show all actions and features";
+				label.vee.txt(isAll ? "All Actions" : "Pinned Actions");
+				hkRows();
+			});
+		const btnTiming = veT`<button class="ve-btn ve-btn-xs ve-btn-default" title="Change action timing">Timing</button>`
+			.vee.onn("click", () => this._parent.combat.pEditTiming(this._parent.getPinnedActions({isAll})));
 		const btnEdit = CharSheetUiUtil.getBtnIcon({icon: "glyphicon glyphicon-pushpin", title: "Choose pinned actions", text: "Edit Pins"})
 			.vee.onn("click", async () => {
 				await this._parent.pEditPins();
@@ -895,26 +911,35 @@ export class CharSheetUiStats {
 			if (~ixFocus) wrpSlots.querySelectorAll("button")[ixFocus]?.focus({preventScroll: true});
 		};
 		const hkRows = () => {
-			const pins = this._parent.getPinnedActions();
+			const pins = this._parent.getPinnedActions({isAll});
+			btnTiming.vee.toggle(!!pins.length);
 			hasSpell = pins.some(it => it.spell);
 			wrpRows.vee.empty();
 			if (!pins.length) wrpRows.vee.appends(veT`<span class="ve-muted ve-small">Pin attacks, spells, items or features here.</span>`);
-			pins.forEach(pin => wrpRows.vee.appends(this._render_pin(pin)));
+			for (const [timing, title] of Object.entries(CharSheetCombat.TIMINGS)) {
+				const group = pins.filter(it => it.timing === timing);
+				if (!group.length) continue;
+				wrpRows.append(veT`<h4 class="ve-charsheet__pin-timing">${title}</h4>`);
+				for (const pin of group) {
+					const row = this._render_pin(pin);
+					wrpRows.append(pin.spell ? veT`<div class="ve-charsheet__pin-cast">${row}${this._parent.combat.getCastButton(pin.spell)}</div>` : row);
+				}
+			}
 			hkSlots();
 		};
-		["attacks", "spells", "resources", "features"].forEach(prop => this._addHookDerived(prop, hkRows));
-		["items", "pinnedActions"].forEach(prop => this._parent._addHookBase(prop, hkRows));
-		this._addHookDerived("spellcasting", hkSlots);
-		["spellSlotsSpent", "pactSlotsSpent", "arcanumSpent"].forEach(prop => this._parent._addHookBase(prop, hkSlots));
+		["attacks", "spells", "resources", "features", "spellcasting", "castBlockReason"].forEach(prop => this._addHookDerived(prop, hkRows));
+		["items", "pinnedActions", "actionTimings", "spellSlotsSpent", "pactSlotsSpent", "arcanumSpent"].forEach(prop => this._parent._addHookBase(prop, hkRows));
 		hkRows();
 
-		return CharSheetUiUtil.getBox({
+		const box = CharSheetUiUtil.getBox({
 			label: "Pinned Actions",
 			isLabelTop: true,
-			eleControls: btnEdit,
+			eleControls: veT`<div class="ve-btn-group">${btnAll}${btnTiming}${btnEdit}</div>`,
 			body: veT`<div>${wrpRows}${wrpSlots}</div>`,
 			clazz: "ve-charsheet__pins no-print",
 		});
+		const label = box.vee.find(".ve-charsheet__box-label-text");
+		return box;
 	}
 
 	_render_pin ({attack, item, resource, spell, feature}) {
@@ -923,16 +948,14 @@ export class CharSheetUiStats {
 		if (resource) return this._render_resourceRow(resource);
 		if (spell) {
 			const times = spell.isCustom ? [] : this._data.getSpell(spell)?.time || [];
-			const time = times.map(it => it.number === 1 && [Parser.SP_TM_ACTION, Parser.SP_TM_B_ACTION, Parser.SP_TM_REACTION].includes(it.unit)
-				? Parser.spTimeUnitToFull(it.unit)
-				: Parser.spTimeToShort(it)).join(" / ");
+			const time = times.filter(it => !["action", "bonus", "reaction"].includes(it.unit)).map(it => Parser.spTimeToShort(it)).join(" / ");
 			return veT`<div class="ve-charsheet__pin-spell">
 				<div>
 					${this._spells.getSpellName(spell)}
+					${time ? `<span class="ve-small ve-muted">${time.qq()}</span>` : null}
 					${spell.isPrepared ? null : `<span class="ve-small ve-muted">Unprepared</span>`}
 				</div>
 				<span>${spell.level ? Parser.getOrdinalForm(spell.level) : "Cantrip"}</span>
-				<span>${time.qq()}</span>
 			</div>`;
 		}
 

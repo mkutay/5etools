@@ -6,6 +6,7 @@ import "../../js/utils-ui.js";
 import {CharSheetCalc} from "../../js/charsheet/charsheet-calc.js";
 import {CharSheetChoiceUtil} from "../../js/charsheet/charsheet-choices.js";
 import {CharSheetConsts} from "../../js/charsheet/charsheet-consts.js";
+import {CharSheetUi} from "../../js/charsheet/charsheet-ui.js";
 import {CharSheetUiSpells} from "../../js/charsheet/charsheet-ui-spells.js";
 
 /* -------------------------------------------- */
@@ -128,6 +129,8 @@ const SPELLS = [
 	{name: "Mage Hand", source: "PHB", level: 0},
 	{name: "Magic Missile", source: "PHB", level: 1},
 	{name: "Shield", source: "PHB", level: 1},
+	{name: "Bless", source: "PHB", level: 1, time: [{unit: "action", number: 1}], duration: [{type: "timed", duration: {type: "minute", amount: 1}, concentration: true}]},
+	{name: "Detect Magic", source: "PHB", level: 1, meta: {ritual: true}, duration: [{type: "timed", duration: {type: "minute", amount: 10}, concentration: true}]},
 ];
 
 const ITEMS = [
@@ -493,5 +496,103 @@ describe("CharSheetCalc.getDerived", () => {
 		expect(d.saves.str.isProfAuto).toBe(true);
 		expect(d.skills.stealth.total).toBe(2 + 4);
 		expect(d.skills.stealth.profLevelAuto).toBe(CharSheetConsts.PROF_NONE);
+	});
+});
+
+describe("Character sheet casting", () => {
+	const getUi = (state = {}) => {
+		const ui = new CharSheetUi({data: DATA});
+		ui.setStateFrom({state: {
+			classes: [{id: "w", name: "Wizard", source: "PHB", level: 3}],
+			hpMaxOverride: 50,
+			spells: [
+				{id: "a", name: "Bless", source: "PHB", isPrepared: true, classId: "w"},
+				{id: "b", name: "Detect Magic", source: "PHB", classId: "w"},
+				{id: "c", name: "Fire Bolt", source: "PHB", classId: "w"},
+			],
+			...state,
+		}});
+		return ui;
+	};
+	const getCosts = (ui, id) => ui.combat.getCastOptions(ui.getDerivedCopy().spells.find(it => it.id === id)).map(it => it.id);
+
+	it("Only spends the selected available slot and rechecks the cost on confirmation", () => {
+		const ui = getUi({spellSlotsSpent: {1: 4, 2: 1}});
+		expect(getCosts(ui, "a")).toEqual(["slot:2"]);
+		expect(getCosts(ui, "c")).toEqual(["cantrip"]);
+		expect(ui.combat.doCast("a", {optionId: "slot:2"})).toBe(true);
+		expect(ui.getStateCopy()).toMatchObject({activeEffects: [], concentration: {spellId: "a"}, spellSlotsSpent: {1: 4, 2: 2}});
+		expect(ui.combat.doCast("a", {optionId: "slot:2", isSelf: true})).toBe(false);
+		expect(ui.getStateCopy().activeEffects).toEqual([]);
+		ui.setSpellSlotsSpent(2, 0);
+		ui.combat.undoCast();
+		expect(ui.getStateCopy().spellSlotsSpent[2]).toBe(0);
+	});
+
+	it("Can replace concentration with a wizard ritual and undo without removing an ally's effect", () => {
+		const ui = getUi();
+		ui.combat.setEffect({type: "haste", source: "Ally", duration: ""});
+		ui.combat.doCast("a", {optionId: "slot:1", isSelf: true});
+		const before = ui.getStateCopy();
+		expect(ui.getDerivedCopy().saves.con.roll.isBlessed).toBe(true);
+		expect(getCosts(ui, "b")).toEqual(["ritual"]);
+		ui.combat.doCast("b", {optionId: "ritual"});
+		expect(ui.getStateCopy()).toMatchObject({concentration: {spellId: "b"}, activeEffects: [{type: "haste"}], spellSlotsSpent: {1: 1}});
+		ui.combat.undoCast();
+		expect(ui.getStateCopy()).toEqual(before);
+		ui.combat.endConcentration();
+		expect(ui.getStateCopy().activeEffects.map(it => it.type)).toEqual(["haste"]);
+	});
+
+	it("Queues a save for each hit including damage absorbed by temporary HP and persists unresolved saves", () => {
+		const ui = getUi({hpTemp: 24});
+		ui.combat.doCast("a", {optionId: "slot:1", isSelf: true});
+		ui.doApplyDamage(23);
+		ui.doApplyDamage(4);
+		ui.doApplyHealing(3);
+		const state = ui.getImportState(JSON.parse(JSON.stringify(ui.getStateCopy())));
+		expect(state.concentration.dcs).toEqual([11, 10]);
+		expect(state.hpTemp).toBe(0);
+		ui.setStateFrom({state});
+		ui.combat.undoCast();
+		ui.combat.resolveSave(true);
+		expect(ui.getStateCopy().concentration.dcs).toEqual([10]);
+		ui.combat.resolveSave(false);
+		expect(ui.getStateCopy()).toMatchObject({concentration: null, activeEffects: []});
+	});
+
+	it("Ends concentration on incapacitation or zero HP and blocks further casting", () => {
+		const ui = getUi();
+		ui.combat.doCast("a", {optionId: "slot:1", isSelf: true});
+		ui.combat.setConditions(["stunned"], 0);
+		expect(ui.getStateCopy()).toMatchObject({concentration: null, activeEffects: []});
+		expect(getCosts(ui, "c")).toEqual([]);
+		ui.combat.setConditions([], 0);
+		ui.combat.doCast("a", {optionId: "slot:1", isSelf: true});
+		ui.setHpCurrent(0);
+		expect(ui.getStateCopy()).toMatchObject({concentration: null, activeEffects: []});
+		expect(getCosts(ui, "c")).toEqual([]);
+	});
+
+	it("Keeps pact slots, class slots and Mystic Arcanum independent", () => {
+		const ui = getUi({
+			classes: [{id: "w", name: "Wizard", source: "PHB", level: 3}, {id: "p", name: "Warlock", source: "PHB", level: 11}],
+			spells: [
+				{id: "a", name: "Magic Missile", source: "PHB", classId: "w", isPrepared: true},
+				{id: "b", name: "Arcanum", source: "", isCustom: true, classId: "p", level: 6},
+			],
+		});
+		expect(getCosts(ui, "a")).toEqual(["slot:1", "slot:2", "pact"]);
+		expect(getCosts(ui, "b")).toEqual(["arcanum"]);
+		ui.combat.doCast("a", {optionId: "pact"});
+		ui.combat.doCast("b", {optionId: "arcanum"});
+		expect(getCosts(ui, "b")).toEqual([]);
+		expect(ui.getStateCopy()).toMatchObject({arcanumSpent: {6: true}, pactSlotsSpent: 1, spellSlotsSpent: {}});
+	});
+
+	it("Uses the live action timing and keeps manual overrides separate from pins", () => {
+		const ui = getUi({pinnedActions: ["spell:a"], actionTimings: {"spell:b": "passive"}});
+		expect(ui.getPinnedActions().map(it => it.timing)).toEqual(["action"]);
+		expect(ui.getPinnedActions({isAll: true}).find(it => it.key === "spell:b").timing).toBe("passive");
 	});
 });
